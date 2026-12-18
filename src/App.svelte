@@ -14,7 +14,6 @@
     CandidateProfile,
     CaptureRect,
     ChatSession,
-    GitHubRepoStats,
     HudWindowLabel,
     LogEntry,
     ModelDownloadProgress,
@@ -82,7 +81,6 @@
   let snipperOpenTick = $state(0);
   let focusFollowupTick = $state(0);
   let panicWipeTick = $state(0);
-  let githubStats = $state<GitHubRepoStats | null>(null);
   let liveTranscript = $state<TranscriptLine | null>(null);
   let fileDragActive = $state(false);
   let dropFeedback = $state<string | null>(null);
@@ -193,6 +191,13 @@
     jumpToLatestOnChange = false
   ) {
     if (!incomingSessions || incomingSessions.length === 0) return;
+    // Deltas sent before this sync must land first, as they did when applied at once.
+    if (pendingDeltas.length > 0) {
+      if (deltaFrame !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(deltaFrame);
+      }
+      flushDeltas();
+    }
     const synced = mergeBackendChats(
       chatSessions,
       activeChatId,
@@ -206,7 +211,31 @@
     activeIndex = synced.activeIndex;
   }
 
+  // Deltas that arrived since the last frame. They are applied together once per frame, so a
+  // fast stream re-renders the answer at most at the display rate.
+  let pendingDeltas: StreamDelta[] = [];
+  let deltaFrame: number | null = null;
+
   function applyDelta(delta: StreamDelta) {
+    pendingDeltas.push(delta);
+    if (deltaFrame !== null) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      flushDeltas();
+      return;
+    }
+    deltaFrame = requestAnimationFrame(flushDeltas);
+  }
+
+  function flushDeltas() {
+    deltaFrame = null;
+    const batch = pendingDeltas;
+    pendingDeltas = [];
+    for (const delta of batch) {
+      applyOneDelta(delta);
+    }
+  }
+
+  function applyOneDelta(delta: StreamDelta) {
     const next = applyAnswerDelta(
       chatSessions,
       activeChatId,
@@ -278,8 +307,7 @@
   }
 
   async function handleRegionSnip(rect: CaptureRect) {
-    await hud.closeSnipper();
-    await new Promise((resolve) => setTimeout(resolve, 90));
+    // Rust closes the snipper and cuts the region from the frame grabbed when it opened.
     try {
       await hud.captureAndSolve(rect, undefined, false);
     } catch (err) {
@@ -369,10 +397,9 @@
         showDropFeedback(msg);
       }),
       hud.onVisibilityChanged((snap) => {
+        // Only the open flag is needed here. Settings, keys and chats arrive on their own
+        // events; a full bootstrap in all five windows on every deck open was wasted work.
         answerOpen = snap.answerOpen;
-        if (snap.hudVisible || snap.answerOpen || snap.settingsOpen) {
-          void refreshLiveReadiness();
-        }
       }),
       hud.onSnipperOpened(() => {
         snipperOpenTick += 1;
@@ -411,20 +438,25 @@
       hud.onAnswerDelta((delta) => {
         applyDelta(delta);
       }),
+      ...(surface === 'answer'
+        ? [
+            hud.registerAnswerStream((delta) => applyDelta(delta)).catch((err: unknown) => {
+              void hud.logFrontendEvent('WARN', surface, `answer stream channel: ${String(err)}`);
+              return () => {};
+            }),
+          ]
+        : []),
       hud.onTranscriptLine((line) => {
         liveTranscript = line;
       }),
-      hud.onShortcutSnap(() => {
-        if (surface === 'pill') {
-          void handleSnapAction();
-        }
-      }),
+
       hud.onShortcutMic(() => {
         if (surface === 'pill') {
           void toggleMicListening();
         }
       }),
       hud.onPanicWipe(() => {
+        pendingDeltas = [];
         liveTranscript = null;
         listening = false;
         answerOpen = false;
@@ -493,11 +525,6 @@
         if (surface === 'settings') {
           profile = await hud.getCandidateProfile();
           appLogs = await hud.getAppLogs();
-        }
-        if (surface === 'settings' || surface === 'onboarding') {
-          void hud.getGitHubStats().then((stats) => {
-            githubStats = stats;
-          }).catch(() => {});
         }
         if (surface === 'pill' || surface === 'settings') {
           void hud.getUpdateState().then((st) => {
@@ -666,7 +693,6 @@
     {whisperModels}
     {downloadProgress}
     {profile}
-    {githubStats}
     {updateState}
     requestedTab={requestedSettingsTab}
     logs={appLogs}
@@ -719,7 +745,6 @@
     {settings}
     {stealth}
     {apiKeysConfigured}
-    {githubStats}
     resetTick={onboardingResetTick}
     onSaveKey={(provider, key) =>
       void hud.setProviderApiKey(provider, key).then((keys) => (apiKeysConfigured = keys))}

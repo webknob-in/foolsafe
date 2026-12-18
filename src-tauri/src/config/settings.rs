@@ -36,6 +36,8 @@ pub enum SttEngineMode {
     AzureRest,
     /// Real-time streaming transcription through the Gemini Live API.
     GeminiLive,
+    /// Real-time streaming transcription with turn detection through Deepgram Flux.
+    DeepgramFlux,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -55,6 +57,10 @@ pub struct ProviderRoute {
     pub model: String,
     #[serde(default)]
     pub base_url: Option<String>,
+    /// Model used when a request carries a screenshot, for providers whose chat model has no
+    /// vision (Groq, Ollama, Custom). Empty or unset: such a route is skipped for images.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vision_model: Option<String>,
     pub enabled: bool,
 }
 
@@ -68,6 +74,20 @@ fn default_true() -> bool {
 
 fn default_gemini_live_model() -> String {
     DEFAULT_GEMINI_LIVE_MODEL.to_string()
+}
+
+/// Answer token cap sent to OpenAI-compatible routes.
+pub const DEFAULT_MAX_OUTPUT_TOKENS: u32 = 4096;
+
+fn default_max_output_tokens() -> u32 {
+    DEFAULT_MAX_OUTPUT_TOKENS
+}
+
+/// How long a route may take to send its first text before the next route is tried.
+pub const DEFAULT_FIRST_TOKEN_TIMEOUT_MS: u32 = 8000;
+
+fn default_first_token_timeout_ms() -> u32 {
+    DEFAULT_FIRST_TOKEN_TIMEOUT_MS
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -87,12 +107,22 @@ pub struct AppSettings {
     /// transcribed once, when it ends, which costs the speech engine (and GPU) far less.
     #[serde(default = "default_true")]
     pub live_captions: bool,
+    /// Send each finished interviewer (speaker) turn to the AI without a click. With Deepgram
+    /// Flux the request starts at the early end-of-turn guess, which costs extra AI calls.
+    #[serde(default)]
+    pub auto_answer_interviewer: bool,
     pub ocr_prefer_text_fast_path: bool,
     pub live_watch_enabled: bool,
     pub live_watch_interval_ms: u32,
     pub stealth: StealthConfig,
     pub window_gap_px: u32,
     pub routes: Vec<ProviderRoute>,
+    /// Most answer tokens an OpenAI-compatible route may send.
+    #[serde(default = "default_max_output_tokens")]
+    pub max_output_tokens: u32,
+    /// Milliseconds a route may take to send its first text before failover.
+    #[serde(default = "default_first_token_timeout_ms")]
+    pub first_token_timeout_ms: u32,
     pub typer_wpm: u16,
     pub typer_trim_indent: bool,
     #[serde(default = "default_typer_delay_secs")]
@@ -125,8 +155,9 @@ impl Default for AppSettings {
             whisper_model: WhisperModelId::SmallQ5,
             gemini_live_model: default_gemini_live_model(),
             whisper_language: "en".to_string(),
-            vad_silence_ms: 1800,
+            vad_silence_ms: 900,
             live_captions: true,
+            auto_answer_interviewer: false,
             ocr_prefer_text_fast_path: true,
             live_watch_enabled: false,
             live_watch_interval_ms: 2500,
@@ -137,45 +168,54 @@ impl Default for AppSettings {
                     provider: LlmProviderId::Gemini,
                     model: "gemini-2.5-flash".to_string(),
                     base_url: None,
+                    vision_model: None,
                     enabled: true,
                 },
                 ProviderRoute {
                     provider: LlmProviderId::Groq,
                     model: DEFAULT_GROQ_MODEL.to_string(),
                     base_url: None,
+                    vision_model: Some(DEFAULT_GROQ_VISION_MODEL.to_string()),
                     enabled: false,
                 },
                 ProviderRoute {
                     provider: LlmProviderId::Openrouter,
                     model: "openrouter/auto".to_string(),
                     base_url: None,
+                    vision_model: None,
                     enabled: false,
                 },
                 ProviderRoute {
                     provider: LlmProviderId::Openai,
                     model: "gpt-4.1-mini".to_string(),
                     base_url: None,
+                    vision_model: None,
                     enabled: false,
                 },
                 ProviderRoute {
                     provider: LlmProviderId::Anthropic,
                     model: "claude-sonnet-4-20250514".to_string(),
                     base_url: None,
+                    vision_model: None,
                     enabled: false,
                 },
                 ProviderRoute {
                     provider: LlmProviderId::Ollama,
                     model: "qwen2.5-coder:7b".to_string(),
                     base_url: Some("http://127.0.0.1:11434".to_string()),
+                    vision_model: None,
                     enabled: false,
                 },
                 ProviderRoute {
                     provider: LlmProviderId::Custom,
                     model: "llama-3.3-70b-instruct".to_string(),
                     base_url: Some("https://api.example.com/v1".to_string()),
+                    vision_model: None,
                     enabled: false,
                 },
             ],
+            max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
+            first_token_timeout_ms: DEFAULT_FIRST_TOKEN_TIMEOUT_MS,
             typer_wpm: 88,
             typer_trim_indent: true,
             typer_delay_secs: default_typer_delay_secs(),
@@ -187,6 +227,8 @@ impl Default for AppSettings {
 
 /// Groq model for new Groq routes. Groq names it as the replacement for the retired model.
 const DEFAULT_GROQ_MODEL: &str = "openai/gpt-oss-120b";
+/// Groq vision model for screenshots; gpt-oss reads text only.
+pub const DEFAULT_GROQ_VISION_MODEL: &str = "qwen/qwen3.8-27b";
 /// Groq shut this model down on 2026-08-16, so a route that names it gets only errors.
 const RETIRED_GROQ_MODEL: &str = "llama-3.3-70b-versatile";
 
@@ -196,9 +238,16 @@ pub fn normalize_loaded_settings(mut settings: AppSettings) -> AppSettings {
         if route.provider == LlmProviderId::Groq && route.model.trim() == RETIRED_GROQ_MODEL {
             route.model = DEFAULT_GROQ_MODEL.to_string();
         }
+        // Settings saved before vision routing have no Groq vision model. An empty string is
+        // the user's "no vision" and stays.
+        if route.provider == LlmProviderId::Groq && route.vision_model.is_none() {
+            route.vision_model = Some(DEFAULT_GROQ_VISION_MODEL.to_string());
+        }
     }
     settings.stealth.click_through = false;
     settings.typer_delay_secs = settings.typer_delay_secs.min(15);
+    settings.max_output_tokens = settings.max_output_tokens.clamp(256, 32768);
+    settings.first_token_timeout_ms = settings.first_token_timeout_ms.clamp(2000, 60000);
     for preset in AppSettings::default().routes {
         if !settings
             .routes
@@ -308,7 +357,7 @@ mod tests {
             |s| s.gemini_live_model = "gemini-transcribe-live-1".to_string(),
             |s| s.whisper_language = "hi".to_string(),
             |s| s.audio_source_mode = AudioSourceMode::Mic,
-            |s| s.vad_silence_ms = 900,
+            |s| s.vad_silence_ms = 1800,
             |s| s.live_captions = false,
         ];
         for change in voice_changes {

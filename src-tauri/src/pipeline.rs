@@ -5,16 +5,18 @@ use crate::ai::router::{StreamDelta, run_with_failover};
 use crate::config::secrets;
 use crate::config::settings::{AppSettings, AudioSourceMode, SttEngineMode};
 use crate::platform::traits::{
-    AudioCapture, AudioChunk, AudioSourceKind, CaptureRect, CapturedFrame, OcrEngine, ScreenGrabber,
+    AudioCapture, AudioChunk, AudioSourceKind, CaptureRect, CapturedFrame, OcrEngine, OcrOutput,
+    PixelOrder, ScreenGrabber,
 };
 use crate::skills::loader::resolve_system_prompt;
 use crate::skills::profile::CandidateProfile;
 use crate::stt::cloud_stt;
 use crate::stt::vad::{AdaptiveRmsVad, SileroVadGgml, TurnAction, TurnDetector, VadScorer};
 use crate::stt::whisper::{WhisperEngine, model_metadata};
+use base64::Engine as _;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
@@ -23,13 +25,39 @@ use tracing::warn;
 #[cfg(target_os = "windows")]
 use crate::platform::windows::{
     audio::WindowsAudioCapture,
-    capture::{WindowsScreenGrabber, encode_frame_jpeg, frame_fingerprint},
+    capture::{
+        WindowsScreenGrabber, encode_frame_jpeg, frame_fingerprint,
+        resolve_physical_rect_with_origin,
+    },
     ocr::WindowsOcrEngine,
 };
 #[cfg(target_os = "windows")]
+use crate::stt::deepgram_flux::{self, FluxConfig};
+#[cfg(target_os = "windows")]
 use crate::stt::gemini_live::GeminiLiveConfig;
 #[cfg(target_os = "windows")]
-use gemini_live_worker::{VoiceUpdate, run_gemini_live_worker};
+use gemini_live_worker::{LiveEventSink, VoiceUpdate, run_gemini_live_worker, run_live_worker};
+
+/// Turn events of the interviewer (speaker audio), for auto-answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InterviewerTurn {
+    /// Early end-of-turn guess (Deepgram Flux) with the text so far.
+    Eager(String),
+    /// The interviewer went on after the guess.
+    Resumed,
+    /// The turn ended with this text.
+    Final(String),
+}
+
+/// Receives interviewer turn events while listening.
+pub type InterviewerTurnHook = Arc<dyn Fn(InterviewerTurn) + Send + Sync>;
+
+/// A streaming engine and its settings.
+#[cfg(target_os = "windows")]
+enum LiveEngine {
+    Gemini(GeminiLiveConfig),
+    Flux(FluxConfig),
+}
 
 const MAX_HISTORY_MESSAGES: usize = 30;
 const MAX_DROPPED_TEXT_BYTES: u64 = 512 * 1024;
@@ -122,7 +150,16 @@ pub struct PipelineRuntime {
     pub models_dir: PathBuf,
     pub history: Mutex<Vec<ChatMessage>>,
     pub last_watch_hash: Mutex<Option<[u8; 32]>>,
+    /// The monitor as it looked when the snipper opened. A region snip is cut from it, so the
+    /// snipper does not have to close before the grab and the crop is what the user saw.
+    pub snip_frame: Mutex<Option<FrozenFrame>>,
     audio_worker: Mutex<Option<ActiveAudioPipeline>>,
+}
+
+/// A screen grab plus the physical desktop position of its top-left pixel.
+pub struct FrozenFrame {
+    pub origin: (i32, i32),
+    pub frame: CapturedFrame,
 }
 
 struct ActiveAudioPipeline {
@@ -152,6 +189,11 @@ impl PipelineRuntime {
         let stream_client = reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(20))
             .read_timeout(std::time::Duration::from_secs(120))
+            // Keep warm connections to AI hosts between questions (the defaults close them
+            // after 90 s idle and send no keep-alives), so a request skips the TLS handshake.
+            .pool_idle_timeout(std::time::Duration::from_secs(300))
+            .tcp_keepalive(std::time::Duration::from_secs(30))
+            .http2_keep_alive_interval(std::time::Duration::from_secs(30))
             .build()
             .expect("failed building reqwest AI streaming client");
 
@@ -170,6 +212,7 @@ impl PipelineRuntime {
             models_dir,
             history: Mutex::new(Vec::new()),
             last_watch_hash: Mutex::new(None),
+            snip_frame: Mutex::new(None),
             audio_worker: Mutex::new(None),
         }
     }
@@ -217,7 +260,12 @@ impl PipelineRuntime {
         self.history.lock().map(|g| g.clone()).unwrap_or_default()
     }
 
-    pub fn start_listening(&self, app: AppHandle, settings: AppSettings) -> Result<(), String> {
+    pub fn start_listening(
+        &self,
+        app: AppHandle,
+        settings: AppSettings,
+        on_interviewer_turn: InterviewerTurnHook,
+    ) -> Result<(), String> {
         self.stop_listening()?;
 
         // Pre-flight check voice backend readiness so the user gets immediate actionable feedback instead of silent failure.
@@ -234,7 +282,9 @@ impl PipelineRuntime {
             SttEngineMode::GroqWhisper if secrets::load_api_key("groq").is_none() => {
                 return Err("Groq Whisper needs a Groq API key in Settings -> AI Models (or switch to Offline Voice).".to_string());
             }
-            SttEngineMode::Deepgram if secrets::load_api_key("deepgram").is_none() => {
+            SttEngineMode::Deepgram | SttEngineMode::DeepgramFlux
+                if secrets::load_api_key("deepgram").is_none() =>
+            {
                 return Err(
                     "Deepgram STT needs a Deepgram key in Settings -> Audio & Whisper.".to_string(),
                 );
@@ -254,11 +304,34 @@ impl PipelineRuntime {
             _ => {}
         }
 
-        // Gemini Live streams with the same key as the Gemini AI route.
-        let gemini_live_key = match settings.stt_engine {
-            SttEngineMode::GeminiLive => Some(secrets::load_api_key("gemini").ok_or_else(|| {
-                "Gemini Live needs a Gemini API key in Settings -> AI Models (or switch to Offline Voice).".to_string()
-            })?),
+        // Load the Whisper model now, so the first turn does not wait for it.
+        if settings.stt_engine == SttEngineMode::LocalWhisper {
+            let whisper = Arc::clone(&self.whisper);
+            let model_id = settings.whisper_model;
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(err) = whisper.preload(model_id) {
+                    warn!(error = %err, "Whisper model preload failed");
+                }
+            });
+        }
+
+        #[cfg(target_os = "windows")]
+        let live_engine = match settings.stt_engine {
+            // Gemini Live streams with the same key as the Gemini AI route.
+            SttEngineMode::GeminiLive => {
+                let key = secrets::load_api_key("gemini").ok_or_else(|| {
+                    "Gemini Live needs a Gemini API key in Settings -> AI Models (or switch to Offline Voice).".to_string()
+                })?;
+                Some(LiveEngine::Gemini(GeminiLiveConfig::from_settings(
+                    key, &settings,
+                )))
+            }
+            SttEngineMode::DeepgramFlux => {
+                let key = secrets::load_api_key("deepgram").ok_or_else(|| {
+                    "Deepgram Flux needs a Deepgram key in Settings -> Audio & Whisper.".to_string()
+                })?;
+                Some(LiveEngine::Flux(FluxConfig::from_settings(key, &settings)))
+            }
             _ => None,
         };
 
@@ -275,8 +348,7 @@ impl PipelineRuntime {
             };
             capture.start(mic_on, loopback_on)?;
 
-            if let Some(api_key) = gemini_live_key {
-                let config = GeminiLiveConfig::from_settings(api_key, &settings);
+            if let Some(engine) = live_engine {
                 let sources = [
                     (mic_on, AudioSourceKind::Microphone),
                     (loopback_on, AudioSourceKind::Loopback),
@@ -284,10 +356,24 @@ impl PipelineRuntime {
                 .into_iter()
                 .filter_map(|(on, source)| on.then_some(source))
                 .collect();
+                let interviewer = speaker_label(AudioSourceKind::Loopback);
                 let emit = move |update: VoiceUpdate| match update {
                     VoiceUpdate::Line(line) => {
+                        let final_text = (line.is_final && line.speaker == interviewer)
+                            .then(|| line.text.clone());
                         let _ = app.emit("hud:transcript-line", line);
+                        if let Some(text) = final_text {
+                            on_interviewer_turn(InterviewerTurn::Final(text));
+                        }
                     }
+                    VoiceUpdate::Eager {
+                        source: AudioSourceKind::Loopback,
+                        text,
+                    } => on_interviewer_turn(InterviewerTurn::Eager(text)),
+                    VoiceUpdate::Resumed {
+                        source: AudioSourceKind::Loopback,
+                    } => on_interviewer_turn(InterviewerTurn::Resumed),
+                    VoiceUpdate::Eager { .. } | VoiceUpdate::Resumed { .. } => {}
                     VoiceUpdate::Error(message) => {
                         let _ = app.emit("hud:audio-error", message);
                     }
@@ -301,15 +387,35 @@ impl PipelineRuntime {
                         let _ = worker_capture.stop();
                     });
                 };
-                let task = tauri::async_runtime::spawn(run_gemini_live_worker(
-                    config,
-                    sources,
-                    rx,
-                    err_rx,
-                    stop_rx,
-                    emit,
-                    stop_capture,
-                ));
+                let task = match engine {
+                    LiveEngine::Gemini(config) => {
+                        tauri::async_runtime::spawn(run_gemini_live_worker(
+                            config,
+                            sources,
+                            rx,
+                            err_rx,
+                            stop_rx,
+                            emit,
+                            stop_capture,
+                        ))
+                    }
+                    LiveEngine::Flux(config) => {
+                        let start = move |input, sink: LiveEventSink| {
+                            deepgram_flux::run_stream(config.clone(), input, move |event| {
+                                sink.send(event)
+                            })
+                        };
+                        tauri::async_runtime::spawn(run_live_worker(
+                            start,
+                            sources,
+                            rx,
+                            err_rx,
+                            stop_rx,
+                            emit,
+                            stop_capture,
+                        ))
+                    }
+                };
                 let mut guard = self.audio_worker.lock().map_err(|_| {
                     let _ = capture.stop();
                     "audio worker lock poisoned".to_string()
@@ -326,6 +432,7 @@ impl PipelineRuntime {
             let whisper = Arc::clone(&self.whisper);
             let http = self.http_client.clone();
             let silero_path = self.models_dir.join("ggml-silero-v5.1.2.bin");
+            let settings = Arc::new(settings);
             let task = tauri::async_runtime::spawn(async move {
                 let load_scorer = || -> Box<dyn VadScorer> {
                     match SileroVadGgml::try_load(&silero_path) {
@@ -340,6 +447,16 @@ impl PipelineRuntime {
                     .checked_sub(std::time::Duration::from_secs(10))
                     .unwrap_or_else(std::time::Instant::now);
                 let mut drained_turns: Vec<(AudioSourceKind, Vec<f32>)> = Vec::new();
+                // The caption being transcribed, on its own task so the loop keeps reading audio
+                // and a finished turn never waits behind it. Its flag stops a local Whisper run.
+                let mut partial: Option<(tokio::task::JoinHandle<()>, Arc<AtomicBool>)> = None;
+                let stop_partial =
+                    |partial: &mut Option<(tokio::task::JoinHandle<()>, Arc<AtomicBool>)>| {
+                        if let Some((handle, abort)) = partial.take() {
+                            abort.store(true, Ordering::Release);
+                            handle.abort();
+                        }
+                    };
 
                 loop {
                     tokio::select! {
@@ -359,33 +476,59 @@ impl PipelineRuntime {
                                         // With live captions off there are none at all.
                                         if !settings.live_captions
                                             || caption_backlog_too_long(rx.len(), chunk.samples.len())
+                                            || partial.as_ref().is_some_and(|(h, _)| !h.is_finished())
                                         {
                                             continue;
                                         }
                                         let turn_seq = NEXT_TRANSCRIPT_TURN.load(Ordering::Acquire);
-                                        match transcribe_turn(&whisper, &http, &settings, samples).await {
-                                            Ok(text) if !text.is_empty() => {
-                                                let _ = app.emit(
-                                                    "hud:transcript-line",
-                                                    TranscriptEventPayload {
-                                                        id: format!("live-{turn_seq}"),
-                                                        speaker: speaker_label(source),
-                                                        text,
-                                                        is_final: false,
-                                                        timestamp: now_ms(),
-                                                    },
-                                                );
+                                        let abort = Arc::new(AtomicBool::new(false));
+                                        let (whisper, http, settings, app, stopped) = (
+                                            Arc::clone(&whisper),
+                                            http.clone(),
+                                            Arc::clone(&settings),
+                                            app.clone(),
+                                            Arc::clone(&abort),
+                                        );
+                                        let handle = tokio::spawn(async move {
+                                            let res = transcribe_turn(
+                                                &whisper,
+                                                &http,
+                                                &settings,
+                                                samples,
+                                                Some(Arc::clone(&stopped)),
+                                            )
+                                            .await;
+                                            if stopped.load(Ordering::Acquire) {
+                                                return;
                                             }
-                                            Err(err) => {
-                                                warn!(error = %err, "partial transcription warning");
+                                            match res {
+                                                Ok(text) if !text.is_empty() => {
+                                                    let _ = app.emit(
+                                                        "hud:transcript-line",
+                                                        TranscriptEventPayload {
+                                                            id: format!("live-{turn_seq}"),
+                                                            speaker: speaker_label(source),
+                                                            text,
+                                                            is_final: false,
+                                                            timestamp: now_ms(),
+                                                        },
+                                                    );
+                                                }
+                                                Err(err) => {
+                                                    warn!(error = %err, "partial transcription warning");
+                                                }
+                                                _ => {}
                                             }
-                                            _ => {}
-                                        }
+                                        });
+                                        partial = Some((handle, abort));
                                     }
                                     TurnAction::FinalizeTurn { source, samples } => {
+                                        stop_partial(&mut partial);
                                         let turn_seq = NEXT_TRANSCRIPT_TURN.fetch_add(1, Ordering::AcqRel) + 1;
-                                        match transcribe_turn(&whisper, &http, &settings, samples).await {
+                                        match transcribe_turn(&whisper, &http, &settings, samples, None).await {
                                             Ok(text) if !text.is_empty() => {
+                                                let interviewer_text = (source == AudioSourceKind::Loopback)
+                                                    .then(|| text.clone());
                                                 let _ = app.emit(
                                                     "hud:transcript-line",
                                                     TranscriptEventPayload {
@@ -396,6 +539,9 @@ impl PipelineRuntime {
                                                         timestamp: now_ms(),
                                                     },
                                                 );
+                                                if let Some(text) = interviewer_text {
+                                                    on_interviewer_turn(InterviewerTurn::Final(text));
+                                                }
                                             }
                                             Err(err) => {
                                                 warn!(error = %err, "final transcription failed");
@@ -435,10 +581,11 @@ impl PipelineRuntime {
                 }
 
                 // Flush trailing buffered speech immediately on both channels when stopping.
+                stop_partial(&mut partial);
                 drained_turns.extend(flush_open_turns(&mut mic, &mut loopback));
                 for (source, samples) in drained_turns {
                     let turn_seq = NEXT_TRANSCRIPT_TURN.fetch_add(1, Ordering::AcqRel) + 1;
-                    match transcribe_turn(&whisper, &http, &settings, samples).await {
+                    match transcribe_turn(&whisper, &http, &settings, samples, None).await {
                         Ok(text) if !text.is_empty() => {
                             let _ = app.emit(
                                 "hud:transcript-line",
@@ -469,7 +616,7 @@ impl PipelineRuntime {
 
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = (app, settings, gemini_live_key);
+            let _ = (app, settings, on_interviewer_turn);
             Err("Audio capture implemented on Windows in Milestone 1".to_string())
         }
     }
@@ -554,7 +701,11 @@ impl PipelineRuntime {
             system_prompt: sys_prompt,
             history,
             user_prompt: input.prompt.clone(),
-            image_jpeg: input.image_jpeg,
+            image_base64: input
+                .image_jpeg
+                .as_deref()
+                .map(|jpeg| base64::engine::general_purpose::STANDARD.encode(jpeg)),
+            max_output_tokens: settings.max_output_tokens,
         };
 
         let mut full_answer = String::new();
@@ -563,6 +714,7 @@ impl PipelineRuntime {
             &settings.routes,
             &input.request_id,
             &req,
+            std::time::Duration::from_millis(u64::from(settings.first_token_timeout_ms)),
             |delta| {
                 if delta.kind == "chunk"
                     && let Some(t) = &delta.text
@@ -587,15 +739,22 @@ impl PipelineRuntime {
         origin_override: Option<(i32, i32)>,
         settings: &AppSettings,
         skip_if_unchanged: bool,
+        frozen: Option<FrozenFrame>,
     ) -> Result<(CaptureSummary, String, Option<Vec<u8>>), String> {
         #[cfg(target_os = "windows")]
         {
-            let frame = WindowsScreenGrabber::with_scale_and_origin(scale_factor, origin_override)
-                .capture_screen(rect)?;
-            let hash = frame_fingerprint(&frame.rgba);
+            let frame = match (frozen, rect) {
+                (Some(frozen), Some(logical)) => crop_frozen_frame(&frozen, logical, scale_factor),
+                _ => WindowsScreenGrabber::with_scale_and_origin(scale_factor, origin_override)
+                    .capture_screen(rect)?,
+            };
+            // Only Auto-Watch compares frames, so a manual capture skips the hash.
+            if !skip_if_unchanged {
+                return analyze_captured_frame(&frame, settings, "captured screen");
+            }
+            let hash = frame_fingerprint(&frame.pixels);
 
-            if skip_if_unchanged
-                && let Ok(guard) = self.last_watch_hash.lock()
+            if let Ok(guard) = self.last_watch_hash.lock()
                 && guard.as_ref() == Some(&hash)
             {
                 return Ok((
@@ -624,6 +783,7 @@ impl PipelineRuntime {
                 origin_override,
                 settings,
                 skip_if_unchanged,
+                frozen,
             );
             Err("Screen capture implemented on Windows in Milestone 1".to_string())
         }
@@ -678,7 +838,8 @@ impl PipelineRuntime {
                     width: decoded.width(),
                     height: decoded.height(),
                     scale_factor: 1.0,
-                    rgba: decoded.into_raw(),
+                    order: PixelOrder::Rgba,
+                    pixels: decoded.into_raw(),
                 };
                 let (summary, prompt, image_jpeg) = analyze_captured_frame(
                     &frame,
@@ -701,6 +862,49 @@ impl PipelineRuntime {
     }
 }
 
+/// Cuts the selected region (logical pixels, relative to the snipper window, which covers the
+/// frozen monitor) out of the frozen frame.
+#[cfg(target_os = "windows")]
+fn crop_frozen_frame(frozen: &FrozenFrame, logical: CaptureRect, scale: f64) -> CapturedFrame {
+    let (ox, oy) = frozen.origin;
+    let bounds = CaptureRect {
+        x: ox,
+        y: oy,
+        width: frozen.frame.width,
+        height: frozen.frame.height,
+    };
+    let phys = resolve_physical_rect_with_origin(Some(logical), bounds, Some((ox, oy)), scale);
+    frozen.frame.crop(
+        (phys.x - ox) as u32,
+        (phys.y - oy) as u32,
+        phys.width,
+        phys.height,
+    )
+}
+
+/// Runs OCR and, in parallel, the JPEG encode the vision fallback needs, so a screen with no
+/// text does not pay for OCR and the encode one after the other. When OCR finds enough text
+/// the JPEG is dropped. The encode (tens of ms) usually finishes before OCR does.
+#[cfg(target_os = "windows")]
+fn ocr_with_parallel_jpeg(
+    frame: &CapturedFrame,
+) -> (Result<OcrOutput, String>, Option<JpegResult>) {
+    std::thread::scope(|scope| {
+        let encoder = scope.spawn(|| encode_frame_jpeg(frame, 1600, 84));
+        let ocr = WindowsOcrEngine.extract_text(frame);
+        let enough_text = matches!(&ocr, Ok(o) if o.text.len() >= OCR_MIN_TEXT_LEN);
+        let jpeg = encoder.join().ok();
+        (ocr, if enough_text { None } else { jpeg })
+    })
+}
+
+/// A JPEG encode that already ran, or its error.
+#[cfg(target_os = "windows")]
+type JpegResult = Result<Vec<u8>, String>;
+
+/// OCR output shorter than this is treated as "no text" and the screenshot goes to vision.
+const OCR_MIN_TEXT_LEN: usize = 24;
+
 fn analyze_captured_frame(
     frame: &CapturedFrame,
     settings: &AppSettings,
@@ -709,8 +913,12 @@ fn analyze_captured_frame(
     #[cfg(target_os = "windows")]
     {
         if settings.ocr_prefer_text_fast_path {
-            match WindowsOcrEngine.extract_text(frame) {
-                Ok(ocr) if ocr.text.len() >= 24 => {
+            let (ocr, early_jpeg) = ocr_with_parallel_jpeg(frame);
+            let jpeg_for = |early: Option<JpegResult>| {
+                early.unwrap_or_else(|| encode_frame_jpeg(frame, 1600, 84))
+            };
+            match ocr {
+                Ok(ocr) if ocr.text.len() >= OCR_MIN_TEXT_LEN => {
                     let preview = ocr.text.chars().take(120).collect::<String>();
                     let prompt = format!(
                         "Analyze this extracted {source_label} content ({} lines, {}ms local OCR) and provide the best solution:\n\n{}",
@@ -728,7 +936,7 @@ fn analyze_captured_frame(
                     ));
                 }
                 Ok(ocr) => {
-                    let jpeg = encode_frame_jpeg(frame, 1600, 84)?;
+                    let jpeg = jpeg_for(early_jpeg)?;
                     return Ok((
                         CaptureSummary {
                             skipped_unchanged: false,
@@ -742,6 +950,17 @@ fn analyze_captured_frame(
                 }
                 Err(err) => {
                     warn!(error = %err, "Windows.Media.Ocr fallback to JPEG vision");
+                    let jpeg = jpeg_for(early_jpeg)?;
+                    return Ok((
+                        CaptureSummary {
+                            skipped_unchanged: false,
+                            used_ocr_fast_path: false,
+                            ocr_elapsed_ms: None,
+                            ocr_preview: String::new(),
+                        },
+                        format!("Analyze this {source_label} and solve or explain clearly."),
+                        Some(jpeg),
+                    ));
                 }
             }
         }
@@ -771,15 +990,18 @@ async fn transcribe_turn(
     http: &reqwest::Client,
     settings: &AppSettings,
     samples: Vec<f32>,
+    abort: Option<Arc<AtomicBool>>,
 ) -> Result<String, String> {
     match settings.stt_engine {
         SttEngineMode::LocalWhisper => {
             let engine = Arc::clone(whisper);
             let model_id = settings.whisper_model;
             let lang = settings.whisper_language.clone();
-            tokio::task::spawn_blocking(move || engine.transcribe_pcm(model_id, &lang, &samples))
-                .await
-                .map_err(|e| format!("whisper task join error: {e}"))?
+            tokio::task::spawn_blocking(move || {
+                engine.transcribe_pcm(model_id, &lang, &samples, abort)
+            })
+            .await
+            .map_err(|e| format!("whisper task join error: {e}"))?
         }
         SttEngineMode::GroqWhisper => {
             let key = secrets::load_api_key("groq")
@@ -821,8 +1043,8 @@ async fn transcribe_turn(
             )
             .await
         }
-        SttEngineMode::GeminiLive => Err(
-            "Gemini Live streams audio in its own worker and does not transcribe single turns"
+        SttEngineMode::GeminiLive | SttEngineMode::DeepgramFlux => Err(
+            "Streaming engines run in their own worker and do not transcribe single turns"
                 .to_string(),
         ),
     }

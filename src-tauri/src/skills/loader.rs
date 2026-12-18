@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
@@ -65,6 +66,39 @@ pub fn builtin_skill_prompt(skill_id: &str, coding_language: &str) -> String {
     }
 }
 
+/// User override prompts by skill id (`None`: no override file). Read from disk once, not on
+/// every request; cleared when an override is saved and by [`clear_skill_prompt_cache`].
+static OVERRIDE_CACHE: std::sync::Mutex<Option<HashMap<String, Option<String>>>> =
+    std::sync::Mutex::new(None);
+
+pub fn clear_skill_prompt_cache() {
+    if let Ok(mut cache) = OVERRIDE_CACHE.lock() {
+        *cache = None;
+    }
+}
+
+fn custom_override_prompt(app: &AppHandle, skill_id: &str) -> Option<String> {
+    if let Ok(cache) = OVERRIDE_CACHE.lock()
+        && let Some(hit) = cache.as_ref().and_then(|m| m.get(skill_id))
+    {
+        return hit.clone();
+    }
+    let read = app
+        .path()
+        .app_config_dir()
+        .ok()
+        .map(|dir| dir.join("skills").join(format!("{skill_id}.md")))
+        .filter(|p| p.is_file())
+        .and_then(|p| fs::read_to_string(p).ok())
+        .filter(|s| !s.trim().is_empty());
+    if let Ok(mut cache) = OVERRIDE_CACHE.lock() {
+        cache
+            .get_or_insert_with(HashMap::new)
+            .insert(skill_id.to_string(), read.clone());
+    }
+    read
+}
+
 /// Loads user override Markdown prompt if present under `%APPDATA%\OpenCluely\skills\<skill>.md`.
 pub fn resolve_system_prompt(
     app: Option<&AppHandle>,
@@ -72,12 +106,7 @@ pub fn resolve_system_prompt(
     coding_language: &str,
     resume_context: Option<&str>,
 ) -> String {
-    let custom_override = app
-        .and_then(|h| h.path().app_config_dir().ok())
-        .map(|dir| dir.join("skills").join(format!("{skill_id}.md")))
-        .filter(|p| p.is_file())
-        .and_then(|p| fs::read_to_string(p).ok())
-        .filter(|s| !s.trim().is_empty());
+    let custom_override = app.and_then(|h| custom_override_prompt(h, skill_id));
 
     let mut prompt =
         custom_override.unwrap_or_else(|| builtin_skill_prompt(skill_id, coding_language));
@@ -111,6 +140,7 @@ pub fn save_custom_skill(
         .collect();
     let path = dir.join(format!("{safe_id}.md"));
     fs::write(&path, markdown).map_err(|e| format!("failed writing custom skill: {e}"))?;
+    clear_skill_prompt_cache();
     Ok(path)
 }
 

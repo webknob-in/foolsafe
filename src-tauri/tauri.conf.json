@@ -93,7 +93,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:;"
+      "csp": null
     }
   },
   "bundle": {
@@ -120,10 +120,9 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENCNkRGQjgxRDNGQ0M3QTQKUldTa3gvelRnZnR0eXhyQ0hmYlpvMUVYYmZiS3J2ZXB5Tjk5WHEvYVhtZFcxTWNvczN4STBycy8K",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZDOENEMkQ0RUEwMUE5M0EKUldRNnFRSHExTktNYkwzbHg1WlRhV1ZmVkFibDJRRzN1SVovS3J6VE1Kc0toOXJjN1pSNXRHc3kK",
       "endpoints": [
-        "https://server.opencluely.techycsr.dev/api/updater/{{target}}/{{arch}}/{{current_version}}",
-        "https://github.com/TechyCSR/OpenCluely/releases/latest/download/latest.json"
+        "https://github.com/OWNER/REPO/releases/latest/download/latest.json"
       ]
     }
   }

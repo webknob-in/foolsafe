@@ -175,7 +175,8 @@ export function applyAnswerDelta(
       next.provider = delta.provider;
       next.model = delta.model;
       next.streaming = true;
-    } else if (delta.kind === 'chunk' && delta.text) {
+    } else if (delta.kind === 'chunk' && delta.text && target.streaming) {
+      // A finished entry already holds the full answer; a late chunk would repeat its tail.
       next.content += delta.text;
       next.streaming = true;
       next.latencyMs = delta.latencyMs ?? next.latencyMs;

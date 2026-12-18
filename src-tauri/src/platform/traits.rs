@@ -67,12 +67,48 @@ pub struct CaptureRect {
     pub height: u32,
 }
 
+/// Byte order of the four channels in `CapturedFrame::pixels`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PixelOrder {
+    /// Decoded image files.
+    Rgba,
+    /// Screen grabs, as `GetDIBits` returns them. The fourth byte is not alpha and is ignored.
+    Bgra,
+}
+
 #[derive(Debug, Clone)]
 pub struct CapturedFrame {
     pub width: u32,
     pub height: u32,
     pub scale_factor: f64,
-    pub rgba: Vec<u8>,
+    pub order: PixelOrder,
+    /// Four bytes per pixel, top-down rows, in `order`.
+    pub pixels: Vec<u8>,
+}
+
+impl CapturedFrame {
+    /// Copies the `width` x `height` area at (`x`, `y`) into a new frame. The area is clipped to
+    /// the frame and is at least 1x1.
+    pub fn crop(&self, x: u32, y: u32, width: u32, height: u32) -> CapturedFrame {
+        let x = x.min(self.width.saturating_sub(1));
+        let y = y.min(self.height.saturating_sub(1));
+        let width = width.clamp(1, self.width - x);
+        let height = height.clamp(1, self.height - y);
+        let stride = self.width as usize * 4;
+        let row_len = width as usize * 4;
+        let mut pixels = Vec::with_capacity(row_len * height as usize);
+        for row in y as usize..(y + height) as usize {
+            let start = row * stride + x as usize * 4;
+            pixels.extend_from_slice(&self.pixels[start..start + row_len]);
+        }
+        CapturedFrame {
+            width,
+            height,
+            scale_factor: self.scale_factor,
+            order: self.order,
+            pixels,
+        }
+    }
 }
 
 /// Cross-platform contract for DPI-normalized desktop and region grabs.

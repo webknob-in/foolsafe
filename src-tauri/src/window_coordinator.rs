@@ -553,10 +553,10 @@ impl WindowCoordinator {
         Ok(())
     }
 
-    pub fn open_snipper(&self, app: &AppHandle, stealth: &StealthConfig) -> Result<(), String> {
-        let snipper = app
-            .get_webview_window("snipper")
-            .ok_or_else(|| "snipper window unavailable".to_string())?;
+    /// The monitor the snipper opens on: the one under the mouse pointer, else the pill's
+    /// monitor, else the primary one.
+    pub fn snipper_monitor(&self, app: &AppHandle) -> Option<tauri::Monitor> {
+        let snipper = app.get_webview_window("snipper")?;
 
         // Choose the monitor currently under the user's mouse cursor, falling back to pill/primary monitor.
         let cursor_mon = {
@@ -581,12 +581,24 @@ impl WindowCoordinator {
             }
         };
 
-        let monitor = cursor_mon
+        cursor_mon
             .or_else(|| {
                 app.get_webview_window("pill")
                     .and_then(|p| p.current_monitor().ok().flatten())
             })
-            .or_else(|| snipper.primary_monitor().ok().flatten());
+            .or_else(|| snipper.primary_monitor().ok().flatten())
+    }
+
+    /// Shows the snipper over `monitor` (from `snipper_monitor`).
+    pub fn open_snipper(
+        &self,
+        app: &AppHandle,
+        stealth: &StealthConfig,
+        monitor: Option<tauri::Monitor>,
+    ) -> Result<(), String> {
+        let snipper = app
+            .get_webview_window("snipper")
+            .ok_or_else(|| "snipper window unavailable".to_string())?;
         if let Some(m) = monitor {
             let pos = m.position();
             let size = m.size();

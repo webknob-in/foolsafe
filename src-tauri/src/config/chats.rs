@@ -1,8 +1,11 @@
 use crate::ai::providers::ChatMessage;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{AppHandle, Manager};
+use tracing::warn;
 
 const MAX_HISTORY_MESSAGES: usize = 30;
 const MAX_TITLE_CHARS: usize = 42;
@@ -11,6 +14,37 @@ const MAX_TITLE_CHARS: usize = 42;
 pub const MAX_REPLAY_PROMPT_CHARS: usize = 6_000;
 const SCREENSHOT_NOTE: &str =
     "[A screenshot was attached to this message. It is not kept in the chat history.]";
+/// Longest user text kept for a replayed turn other than the latest one. Old OCR dumps are the
+/// bulk of a long chat, and every replayed byte is prefill the model reads before answering.
+const MAX_OLD_PROMPT_CHARS: usize = 2_048;
+/// Most history text replayed with a request. The oldest turns go first.
+const MAX_HISTORY_BYTES: usize = 24 * 1024;
+
+/// Cuts older user turns to MAX_OLD_PROMPT_CHARS and then drops the oldest user/assistant pairs
+/// until the history fits in MAX_HISTORY_BYTES. The latest turn is always kept.
+fn shrink_history(msgs: &mut Vec<ChatMessage>) {
+    let latest_user = msgs.iter().rposition(|m| m.role == "user");
+    for (i, msg) in msgs.iter_mut().enumerate() {
+        if msg.role != "user" || Some(i) == latest_user {
+            continue;
+        }
+        let total = msg.text.chars().count();
+        if total > MAX_OLD_PROMPT_CHARS {
+            let mut cut: String = msg.text.chars().take(MAX_OLD_PROMPT_CHARS).collect();
+            cut.push_str(&format!(
+                "\n[... {} more characters are not replayed]",
+                total - MAX_OLD_PROMPT_CHARS
+            ));
+            msg.text = cut;
+        }
+    }
+    let mut size: usize = msgs.iter().map(|m| m.text.len()).sum();
+    while size > MAX_HISTORY_BYTES && msgs.len() > 2 {
+        for removed in msgs.drain(..2) {
+            size -= removed.text.len();
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -216,6 +250,7 @@ impl ChatStore {
             let excess = msgs.len() - MAX_HISTORY_MESSAGES;
             msgs.drain(..excess);
         }
+        shrink_history(&mut msgs);
         msgs
     }
 
@@ -331,11 +366,47 @@ pub fn load_chats(app: &AppHandle) -> ChatStore {
     store
 }
 
-pub fn save_chats(app: &AppHandle, store: &ChatStore) -> Result<(), String> {
+/// Order of chat snapshots. A snapshot is written only if no newer one was written first, so a
+/// background save that runs late never puts old chats back on disk.
+static SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
+static LAST_WRITTEN_SEQ: Mutex<u64> = Mutex::new(0);
+
+fn write_snapshot(path: &Path, serialized: &str, seq: u64) -> Result<(), String> {
+    let mut last = LAST_WRITTEN_SEQ.lock().unwrap_or_else(|p| p.into_inner());
+    if *last > seq {
+        return Ok(());
+    }
+    fs::write(path, serialized).map_err(|e| format!("failed saving chats: {e}"))?;
+    *last = seq;
+    Ok(())
+}
+
+fn snapshot(app: &AppHandle, store: &ChatStore) -> Result<(PathBuf, String, u64), String> {
     let path = chats_file_path(app)?;
     let serialized = serde_json::to_string_pretty(store)
         .map_err(|e| format!("failed serializing chats: {e}"))?;
-    fs::write(path, serialized).map_err(|e| format!("failed saving chats: {e}"))
+    let seq = SAVE_SEQ.fetch_add(1, Ordering::AcqRel) + 1;
+    Ok((path, serialized, seq))
+}
+
+pub fn save_chats(app: &AppHandle, store: &ChatStore) -> Result<(), String> {
+    let (path, serialized, seq) = snapshot(app, store)?;
+    write_snapshot(&path, &serialized, seq)
+}
+
+/// Serializes the chats now (call it while holding the chats lock) and writes the file on a
+/// blocking thread, so the lock is not held during disk I/O.
+pub fn save_chats_in_background(app: &AppHandle, store: &ChatStore) {
+    match snapshot(app, store) {
+        Ok((path, serialized, seq)) => {
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(err) = write_snapshot(&path, &serialized, seq) {
+                    warn!(error = %err, "background chat save failed");
+                }
+            });
+        }
+        Err(err) => warn!(error = %err, "background chat save failed"),
+    }
 }
 
 #[cfg(test)]

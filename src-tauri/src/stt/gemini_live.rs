@@ -96,6 +96,11 @@ pub enum LiveEvent {
     Caption(String),
     /// Final text of one turn.
     Final(String),
+    /// Early guess that the turn ended, with its text so far. Only Deepgram Flux sends it; a
+    /// `Final` or a `Resumed` follows.
+    EagerFinal(String),
+    /// The speaker went on after an `EagerFinal`, so that guess was wrong.
+    Resumed,
     /// The stream stopped and cannot recover (bad key, unknown model, quota, repeated failures).
     Fatal(String),
 }

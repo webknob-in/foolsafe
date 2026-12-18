@@ -1,9 +1,13 @@
-use crate::ai::providers::{InferenceRequest, custom_base_url, stream_provider_response};
+use crate::ai::providers::{
+    InferenceRequest, custom_base_url, endpoint_for_provider, stream_provider_response,
+};
 use crate::ai::sanitizer::StreamSanitizer;
 use crate::config::secrets::{load_api_key, redact_sensitive_tokens};
 use crate::config::settings::{LlmProviderId, ProviderRoute};
 use serde::Serialize;
-use std::time::Instant;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,6 +19,58 @@ pub struct StreamDelta {
     pub text: Option<String>,
     pub error: Option<String>,
     pub latency_ms: Option<u64>,
+}
+
+/// Most time a chunk waits in [`ChunkBatcher`] before it is sent, checked when the next one arrives.
+const BATCH_INTERVAL: Duration = Duration::from_millis(16);
+/// A batch this long is sent at once.
+const BATCH_CHARS: usize = 64;
+
+/// Joins small `chunk` deltas so the answer window gets about one event per frame instead of one
+/// per token. The first chunk of each route goes out at once (first-token latency), and any
+/// other delta (`start`, `done`, `error`) first sends what is waiting, so no text is lost.
+#[derive(Default)]
+pub struct ChunkBatcher {
+    pending: Option<StreamDelta>,
+    last_flush: Option<Instant>,
+}
+
+impl ChunkBatcher {
+    pub fn push(&mut self, delta: StreamDelta, mut send: impl FnMut(StreamDelta)) {
+        if delta.kind != "chunk" {
+            if let Some(waiting) = self.pending.take() {
+                send(waiting);
+            }
+            if delta.kind == "start" {
+                self.last_flush = None;
+            }
+            send(delta);
+            return;
+        }
+        let pending = match self.pending.as_mut() {
+            Some(waiting) => {
+                if let (Some(text), Some(more)) = (waiting.text.as_mut(), delta.text.as_deref()) {
+                    text.push_str(more);
+                }
+                if delta.latency_ms.is_some() {
+                    waiting.latency_ms = delta.latency_ms;
+                }
+                waiting
+            }
+            None => self.pending.insert(delta),
+        };
+        let due = match self.last_flush {
+            None => true,
+            Some(at) => {
+                pending.text.as_ref().map_or(0, String::len) >= BATCH_CHARS
+                    || at.elapsed() >= BATCH_INTERVAL
+            }
+        };
+        if due && let Some(batch) = self.pending.take() {
+            self.last_flush = Some(Instant::now());
+            send(batch);
+        }
+    }
 }
 
 pub(crate) fn provider_name(id: LlmProviderId) -> &'static str {
@@ -125,12 +181,82 @@ pub fn ai_routes_readiness_error(routes: &[ProviderRoute]) -> Option<String> {
     ai_routes_readiness_error_with(routes, |p| load_api_key(provider_name(p)).is_some())
 }
 
+/// The model to call for this request. A screenshot needs a vision model: Groq, Ollama and
+/// Custom routes use their `vision_model` (none set: the route is skipped), while Gemini,
+/// OpenAI, Anthropic and OpenRouter chat models read images themselves.
+pub(crate) fn model_for_request(route: &ProviderRoute, has_image: bool) -> Option<String> {
+    if !has_image {
+        return Some(route.model.clone());
+    }
+    match route.provider {
+        LlmProviderId::Groq | LlmProviderId::Ollama | LlmProviderId::Custom => route
+            .vision_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .map(str::to_string),
+        _ => Some(route.model.clone()),
+    }
+}
+
+/// The cheap address used to open a connection to a route's host ahead of a request. No key is
+/// sent; a 401 still leaves a warm TLS/HTTP2 connection in the client's pool. Local Ollama has
+/// no handshake worth saving, and a Custom route without a real Base URL is never contacted.
+fn prewarm_url(route: &ProviderRoute) -> Option<String> {
+    match route.provider {
+        LlmProviderId::Ollama => None,
+        LlmProviderId::Gemini => {
+            Some("https://generativelanguage.googleapis.com/v1beta/models".to_string())
+        }
+        LlmProviderId::Custom if custom_base_url(route.base_url.as_deref()).is_none() => None,
+        provider => {
+            let endpoint = endpoint_for_provider(provider, route.base_url.as_deref(), &route.model);
+            let base = endpoint
+                .strip_suffix("/chat/completions")
+                .or_else(|| endpoint.strip_suffix("/messages"))?;
+            Some(format!("{base}/models"))
+        }
+    }
+}
+
+const PREWARM_MIN_GAP: Duration = Duration::from_secs(20);
+static LAST_PREWARM: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+
+/// Opens a connection to the first route that would answer, in the background, so the real
+/// request skips DNS, TCP and TLS setup. Called when Snap, Snip or the mic is pressed, after
+/// start-up and after a key change. Repeats within 20 s for the same host are skipped.
+pub fn prewarm_first_route(client: &reqwest::Client, routes: &[ProviderRoute]) {
+    let candidates =
+        select_candidate_routes_with(routes, |p| load_api_key(provider_name(p)).is_some());
+    let Some(url) = candidates.first().and_then(prewarm_url) else {
+        return;
+    };
+    if let Ok(mut last) = LAST_PREWARM.lock() {
+        if let Some((prev, at)) = last.as_ref()
+            && *prev == url
+            && at.elapsed() < PREWARM_MIN_GAP
+        {
+            return;
+        }
+        *last = Some((url.clone(), Instant::now()));
+    }
+    let client = client.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = client
+            .get(&url)
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await;
+    });
+}
+
 /// Runs streaming inference across enabled routes in priority order with pre-token failover.
 pub async fn run_with_failover<F>(
     client: &reqwest::Client,
     routes: &[ProviderRoute],
     request_id: &str,
     req: &InferenceRequest,
+    first_token_timeout: Duration,
     mut emit: F,
 ) -> Result<(), String>
 where
@@ -142,10 +268,23 @@ where
         return Err("No AI providers configured".to_string());
     }
 
+    let has_image = req.image_base64.is_some();
+    // When no route names a vision model, try each route's own model as before rather than
+    // failing a screenshot request outright.
+    let any_vision = candidates
+        .iter()
+        .any(|r| model_for_request(r, true).is_some());
     let mut errors = Vec::new();
 
     for route in candidates {
         let p_name = provider_name(route.provider);
+        let model = match model_for_request(&route, has_image && any_vision) {
+            Some(model) => model,
+            None => {
+                errors.push(format!("{p_name}: no vision model set for screenshots"));
+                continue;
+            }
+        };
         let key = load_api_key(p_name);
         if key.is_none()
             && route.provider != LlmProviderId::Ollama
@@ -164,39 +303,61 @@ where
             request_id: request_id.to_string(),
             kind: "start",
             provider: Some(p_name.to_string()),
-            model: Some(route.model.clone()),
+            model: Some(model.clone()),
             text: None,
             error: None,
             latency_ms: None,
         });
 
-        let result = stream_provider_response(
-            client,
-            route.provider,
-            &route.model,
-            route.base_url.as_deref(),
-            key.as_deref(),
-            req,
-            |raw| {
-                let clean = sanitizer.push(raw);
-                if !clean.is_empty() {
-                    emitted_any = true;
-                    if first_token_ms.is_none() {
-                        first_token_ms = Some(started.elapsed().as_millis() as u64);
+        let got_first = AtomicBool::new(false);
+        let result = {
+            let stream = stream_provider_response(
+                client,
+                route.provider,
+                &model,
+                route.base_url.as_deref(),
+                key.as_deref(),
+                req,
+                |raw| {
+                    got_first.store(true, Ordering::Relaxed);
+                    let clean = sanitizer.push(raw);
+                    if !clean.is_empty() {
+                        emitted_any = true;
+                        if first_token_ms.is_none() {
+                            first_token_ms = Some(started.elapsed().as_millis() as u64);
+                        }
+                        emit(StreamDelta {
+                            request_id: request_id.to_string(),
+                            kind: "chunk",
+                            provider: None,
+                            model: None,
+                            text: Some(clean),
+                            error: None,
+                            latency_ms: first_token_ms,
+                        });
                     }
-                    emit(StreamDelta {
-                        request_id: request_id.to_string(),
-                        kind: "chunk",
-                        provider: Some(p_name.to_string()),
-                        model: Some(route.model.clone()),
-                        text: Some(clean),
-                        error: None,
-                        latency_ms: first_token_ms,
-                    });
+                },
+            );
+            tokio::pin!(stream);
+            // A provider that cannot connect, or sends nothing, used to hold the request for up
+            // to 20 s (connect) or 120 s (read) before failover. Give up on it at the deadline;
+            // once text flows the stream runs to the end.
+            let deadline = tokio::time::sleep(first_token_timeout);
+            tokio::pin!(deadline);
+            tokio::select! {
+                res = &mut stream => res,
+                _ = &mut deadline => {
+                    if got_first.load(Ordering::Relaxed) {
+                        stream.await
+                    } else {
+                        Err(format!(
+                            "no reply within {} s",
+                            first_token_timeout.as_secs_f32()
+                        ))
+                    }
                 }
-            },
-        )
-        .await;
+            }
+        };
 
         match result {
             Ok(()) => {
@@ -205,8 +366,8 @@ where
                     emit(StreamDelta {
                         request_id: request_id.to_string(),
                         kind: "chunk",
-                        provider: Some(p_name.to_string()),
-                        model: Some(route.model.clone()),
+                        provider: None,
+                        model: None,
                         text: Some(tail),
                         error: None,
                         latency_ms: first_token_ms,
@@ -216,7 +377,7 @@ where
                     request_id: request_id.to_string(),
                     kind: "done",
                     provider: Some(p_name.to_string()),
-                    model: Some(route.model.clone()),
+                    model: Some(model.clone()),
                     text: None,
                     error: None,
                     latency_ms: Some(
@@ -232,7 +393,7 @@ where
                         request_id: request_id.to_string(),
                         kind: "error",
                         provider: Some(p_name.to_string()),
-                        model: Some(route.model.clone()),
+                        model: Some(model.clone()),
                         text: None,
                         error: Some(safe_err.clone()),
                         latency_ms: first_token_ms,
@@ -266,6 +427,7 @@ mod tests {
             provider,
             model: "model".to_string(),
             base_url: base_url.map(str::to_string),
+            vision_model: None,
             enabled,
         }
     }
@@ -338,6 +500,7 @@ mod tests {
             provider: LlmProviderId::Ollama,
             model: "qwen2.5-coder:7b".to_string(),
             base_url: Some("http://127.0.0.1:11434".to_string()),
+            vision_model: None,
             enabled: true,
         }];
         assert_eq!(ai_routes_readiness_error_with(&routes, |_| false), None);
@@ -350,12 +513,14 @@ mod tests {
                 provider: LlmProviderId::Gemini,
                 model: "gemini-2.5-flash".to_string(),
                 base_url: None,
+                vision_model: None,
                 enabled: false,
             },
             ProviderRoute {
                 provider: LlmProviderId::Groq,
                 model: "llama-3.3-70b-versatile".to_string(),
                 base_url: None,
+                vision_model: None,
                 enabled: true,
             },
         ];
@@ -371,6 +536,7 @@ mod tests {
             provider: LlmProviderId::Custom,
             model: "llama-3.3-70b-instruct".to_string(),
             base_url: Some("https://api.example.com/v1".to_string()),
+            vision_model: None,
             enabled: true,
         }];
         let err = ai_routes_readiness_error_with(&routes, |_| false)
@@ -389,6 +555,7 @@ mod tests {
             provider: LlmProviderId::Gemini,
             model: "gemini-2.5-flash".to_string(),
             base_url: None,
+            vision_model: None,
             enabled: false,
         }];
         let picked = select_candidate_routes_with(&routes, |p| p == LlmProviderId::Gemini);

@@ -1,4 +1,5 @@
 pub mod ai;
+mod auto_answer;
 pub mod config;
 pub mod logger;
 pub mod pipeline;
@@ -9,15 +10,18 @@ pub mod updater;
 pub mod window_coordinator;
 
 use ai::providers::verify_provider_api_key;
-use ai::router::{StreamDelta, ai_routes_readiness_error};
+use ai::router::{ChunkBatcher, StreamDelta, ai_routes_readiness_error};
 use config::chats::{
     ChatSession, ChatStore, StoredAnswerEntry, load_chats, now_ms, replay_prompt_text, save_chats,
+    save_chats_in_background,
 };
 use config::secrets;
 use config::settings::{AppSettings, LlmProviderId, WhisperModelId, load_settings, save_settings};
 use logger::LogEntry;
-use pipeline::{CaptureSummary, PipelineRuntime, PromptRunInput, read_dropped_text_file};
-use platform::traits::{CaptureRect, KeyTyper, StealthStatus, TyperOptions};
+use pipeline::{
+    CaptureSummary, FrozenFrame, PipelineRuntime, PromptRunInput, read_dropped_text_file,
+};
+use platform::traits::{CaptureRect, KeyTyper, StealthConfig, StealthStatus, TyperOptions};
 use serde::Serialize;
 use skills::loader::save_custom_skill;
 use skills::profile::{CandidateProfile, load_profile, save_profile};
@@ -44,12 +48,16 @@ pub struct AppState {
     pub settings: Mutex<AppSettings>,
     pub profile: Mutex<CandidateProfile>,
     pub chats: Mutex<ChatStore>,
-    pub github_stats_cache: Mutex<Option<(std::time::Instant, GitHubRepoStats)>>,
     pub coordinator: WindowCoordinator,
     pub pipeline: Arc<PipelineRuntime>,
     pub download_control: DownloadControl,
     pub active_download: AtomicBool,
     pub panic_generation: AtomicU64,
+    /// Channel from the answer window for stream deltas. Tauri events are not meant for
+    /// low-latency streaming; `hud:answer-delta` stays as the fallback until one is registered.
+    pub answer_stream: Mutex<Option<Channel<serde_json::Value>>>,
+    /// Interviewer auto-answer: holds a request started on an early end-of-turn guess.
+    auto_answer: auto_answer::AutoAnswer,
     pub updater: UpdaterRuntime,
     #[cfg(target_os = "windows")]
     pub typer: WindowsKeyTyper,
@@ -61,15 +69,6 @@ impl Drop for ActiveFlagGuard<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
     }
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitHubRepoStats {
-    pub stars: u64,
-    pub downloads: u64,
-    pub forks: u64,
-    pub repo_url: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -135,75 +134,6 @@ fn get_app_state(_app: AppHandle, state: State<AppState>) -> AppBootstrapPayload
     build_bootstrap_payload(&state)
 }
 
-const GITHUB_STATS_TTL: std::time::Duration = std::time::Duration::from_secs(300);
-const GITHUB_REPO_API: &str = "https://api.github.com/repos/TechyCSR/OpenCluely";
-const GITHUB_RELEASES_API: &str =
-    "https://api.github.com/repos/TechyCSR/OpenCluely/releases?per_page=100";
-
-#[tauri::command]
-async fn get_github_repo_stats(state: State<'_, AppState>) -> Result<GitHubRepoStats, String> {
-    if let Ok(cache) = state.github_stats_cache.lock()
-        && let Some((fetched_at, ref cached)) = *cache
-        && fetched_at.elapsed() < GITHUB_STATS_TTL
-    {
-        return Ok(cached.clone());
-    }
-
-    let client = state.pipeline.http_client.clone();
-    let repo_req = client
-        .get(GITHUB_REPO_API)
-        .header("User-Agent", "OpenCluely-App")
-        .header("Accept", "application/vnd.github+json")
-        .timeout(std::time::Duration::from_secs(6))
-        .send();
-    let releases_req = client
-        .get(GITHUB_RELEASES_API)
-        .header("User-Agent", "OpenCluely-App")
-        .header("Accept", "application/vnd.github+json")
-        .timeout(std::time::Duration::from_secs(6))
-        .send();
-
-    let (repo_res, releases_res) = tokio::join!(repo_req, releases_req);
-    let repo_resp = repo_res.map_err(|e| format!("GitHub repo request failed: {e}"))?;
-    if !repo_resp.status().is_success() {
-        return Err(format!("GitHub repo HTTP {}", repo_resp.status()));
-    }
-    let repo_json: serde_json::Value = repo_resp
-        .json()
-        .await
-        .map_err(|e| format!("GitHub repo JSON error: {e}"))?;
-
-    let stars = repo_json["stargazers_count"].as_u64().unwrap_or(0);
-    let forks = repo_json["forks_count"].as_u64().unwrap_or(0);
-
-    let mut downloads = 0u64;
-    if let Ok(rel_resp) = releases_res
-        && rel_resp.status().is_success()
-        && let Ok(rel_json) = rel_resp.json::<serde_json::Value>().await
-        && let Some(arr) = rel_json.as_array()
-    {
-        for rel in arr {
-            if let Some(assets) = rel["assets"].as_array() {
-                for asset in assets {
-                    downloads =
-                        downloads.saturating_add(asset["download_count"].as_u64().unwrap_or(0));
-                }
-            }
-        }
-    }
-
-    let stats = GitHubRepoStats {
-        stars,
-        downloads,
-        forks,
-        repo_url: "https://github.com/TechyCSR/OpenCluely".to_string(),
-    };
-    if let Ok(mut cache) = state.github_stats_cache.lock() {
-        *cache = Some((std::time::Instant::now(), stats.clone()));
-    }
-    Ok(stats)
-}
-
 #[tauri::command]
 fn reset_settings_to_defaults(
     app: AppHandle,
@@ -214,6 +144,7 @@ fn reset_settings_to_defaults(
         ..Default::default()
     };
     save_settings(&app, &next)?;
+    clear_request_caches();
     {
         let mut guard = state
             .settings
@@ -256,6 +187,12 @@ fn restart_onboarding(app: AppHandle, state: State<AppState>) -> Result<(), Stri
     Ok(())
 }
 
+/// Drops the cached API keys and skill override prompts, so the next request reads them again.
+fn clear_request_caches() {
+    secrets::clear_api_key_cache();
+    skills::loader::clear_skill_prompt_cache();
+}
+
 #[tauri::command]
 fn update_settings(
     app: AppHandle,
@@ -263,6 +200,7 @@ fn update_settings(
     next: AppSettings,
 ) -> Result<StealthStatus, String> {
     save_settings(&app, &next)?;
+    clear_request_caches();
     let prev = {
         let mut guard = state
             .settings
@@ -296,7 +234,10 @@ fn restart_listener_with(app: &AppHandle, state: &AppState, next: &AppSettings) 
         return;
     }
     // start_listening stops the old listener first (its trailing speech still drains).
-    match state.pipeline.start_listening(app.clone(), next.clone()) {
+    match state
+        .pipeline
+        .start_listening(app.clone(), next.clone(), interviewer_turn_hook(app))
+    {
         Ok(()) => info!("live audio listening restarted with new voice settings"),
         Err(err) => {
             warn!(error = %err, "voice listener restart failed");
@@ -307,6 +248,23 @@ fn restart_listener_with(app: &AppHandle, state: &AppState, next: &AppSettings) 
     }
 }
 
+/// Sends interviewer turns from the voice worker to auto-answer.
+fn interviewer_turn_hook(app: &AppHandle) -> pipeline::InterviewerTurnHook {
+    let app = app.clone();
+    Arc::new(move |turn| auto_answer::handle_turn(&app, turn))
+}
+
+/// Warms the connection to the first AI route with the current settings.
+fn prewarm_ai(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let routes = state
+        .settings
+        .lock()
+        .map(|s| s.routes.clone())
+        .unwrap_or_default();
+    ai::router::prewarm_first_route(&state.pipeline.stream_client, &routes);
+}
+
 #[tauri::command]
 fn set_provider_api_key(
     app: AppHandle,
@@ -314,6 +272,7 @@ fn set_provider_api_key(
     api_key: String,
 ) -> Result<HashMap<String, bool>, String> {
     secrets::store_api_key(&provider, &api_key)?;
+    prewarm_ai(&app);
     let status = key_presence_map();
     let _ = app.emit("hud:keys-updated", &status);
     Ok(status)
@@ -350,7 +309,11 @@ fn execute_panic_wipe(app: &AppHandle, state: &AppState) -> Result<HudVisibility
     // Drop queued audio instead of the graceful drain, which can send speech to a cloud STT.
     let _ = state.pipeline.abort_listening();
     stop_auto_watch(app, state);
+    state.auto_answer.cancel();
     state.pipeline.clear_history();
+    if let Ok(mut frozen) = state.pipeline.snip_frame.lock() {
+        *frozen = None;
+    }
     if let Ok(mut chats) = state.chats.lock() {
         chats.reset_all_sessions();
         let _ = save_chats(app, &chats);
@@ -416,7 +379,7 @@ fn open_snipper(app: AppHandle, state: State<AppState>) -> Result<(), String> {
     if let Some(err) = ai_routes_readiness_error(&settings.routes) {
         return Err(err);
     }
-    state.coordinator.open_snipper(&app, &settings.stealth)
+    open_snipper_frozen(&app, &state, &settings.stealth)
 }
 
 #[tauri::command]
@@ -426,7 +389,65 @@ fn close_snipper(app: AppHandle, state: State<AppState>) -> Result<(), String> {
         .lock()
         .map(|s| s.stealth.clone())
         .unwrap_or_default();
+    if let Ok(mut frozen) = state.pipeline.snip_frame.lock() {
+        *frozen = None;
+    }
     state.coordinator.close_snipper(&app, &stealth)
+}
+
+/// Grabs the monitor the snipper is about to cover, then shows the snipper on it. The region
+/// snip is cut from this grab, so it shows what the user saw when they pressed the hotkey.
+fn open_snipper_frozen(
+    app: &AppHandle,
+    state: &AppState,
+    stealth: &StealthConfig,
+) -> Result<(), String> {
+    let monitor = state.coordinator.snipper_monitor(app);
+    // A second press while the snipper is up would grab the dimmed snipper itself.
+    if !state.coordinator.snapshot().snipper_open {
+        let frozen = monitor.as_ref().and_then(freeze_monitor);
+        if let Ok(mut slot) = state.pipeline.snip_frame.lock() {
+            *slot = frozen;
+        }
+    }
+    state.coordinator.open_snipper(app, stealth, monitor)
+}
+
+#[cfg(target_os = "windows")]
+fn freeze_monitor(monitor: &tauri::Monitor) -> Option<FrozenFrame> {
+    let (pos, size) = (monitor.position(), monitor.size());
+    let rect = CaptureRect {
+        x: pos.x,
+        y: pos.y,
+        width: size.width.max(1),
+        height: size.height.max(1),
+    };
+    match platform::windows::capture::capture_physical_rect(rect, monitor.scale_factor()) {
+        Ok(frame) => Some(FrozenFrame {
+            origin: (pos.x, pos.y),
+            frame,
+        }),
+        Err(err) => {
+            warn!(error = %err, "snip freeze-frame failed; the snip grabs the live screen");
+            None
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn freeze_monitor(_monitor: &tauri::Monitor) -> Option<FrozenFrame> {
+    None
+}
+
+/// Request ID for captures started in Rust (the Snap hotkey). The frontend uses UUIDs; any
+/// unique string works as an answer entry ID.
+fn next_request_id(prefix: &str) -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    format!(
+        "{prefix}-{:x}-{:x}",
+        now_ms(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 static SETTINGS_HOTKEY_REGISTERED: AtomicBool = AtomicBool::new(false);
@@ -526,9 +547,11 @@ fn start_listening(app: AppHandle, state: State<AppState>) -> Result<(), String>
         .lock()
         .map_err(|_| "settings lock poisoned".to_string())?
         .clone();
+    // A spoken question goes to the AI next, so open that connection while the mic starts.
+    ai::router::prewarm_first_route(&state.pipeline.stream_client, &settings.routes);
     state
         .pipeline
-        .start_listening(app.clone(), settings.clone())?;
+        .start_listening(app.clone(), settings.clone(), interviewer_turn_hook(&app))?;
     if let Err(err) = state
         .coordinator
         .open_answer_deck(&app, settings.window_gap_px)
@@ -639,6 +662,44 @@ struct SessionDeltaEvent<'a> {
     delta: &'a StreamDelta,
 }
 
+/// Sends one stream delta to the answer window: on its registered Channel when there is one,
+/// otherwise as the `hud:answer-delta` event.
+fn send_answer_delta(app: &AppHandle, session_id: &str, delta: &StreamDelta) {
+    let event = SessionDeltaEvent { session_id, delta };
+    let state = app.state::<AppState>();
+    let channel = state.answer_stream.lock().ok().and_then(|g| g.clone());
+    if let Some(channel) = channel {
+        let sent = serde_json::to_value(&event)
+            .map(|value| channel.send(value).is_ok())
+            .unwrap_or(false);
+        if sent {
+            return;
+        }
+        if let Ok(mut slot) = state.answer_stream.lock() {
+            *slot = None;
+        }
+    }
+    let _ = app.emit_to("answer", "hud:answer-delta", event);
+}
+
+/// The answer window registers its stream Channel on mount; a reload registers a new one.
+#[tauri::command]
+fn register_answer_stream(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    on_event: Channel<serde_json::Value>,
+) -> Result<(), String> {
+    if window.label() != "answer" {
+        return Err("only the answer window can receive the answer stream".to_string());
+    }
+    let mut slot = state
+        .answer_stream
+        .lock()
+        .map_err(|_| "answer stream lock poisoned".to_string())?;
+    *slot = Some(on_event);
+    Ok(())
+}
+
 fn emit_loading_answer_card(
     app: &AppHandle,
     state: &AppState,
@@ -699,7 +760,7 @@ fn emit_answer_error_delta(
             None,
             Some(err.to_string()),
         );
-        let _ = save_chats(app, &chats);
+        save_chats_in_background(app, &chats);
         let _ = app.emit("hud:chats-updated", &*chats);
     }
     let delta = StreamDelta {
@@ -711,14 +772,7 @@ fn emit_answer_error_delta(
         error: Some(err.to_string()),
         latency_ms: None,
     };
-    let _ = app.emit_to(
-        "answer",
-        "hud:answer-delta",
-        SessionDeltaEvent {
-            session_id,
-            delta: &delta,
-        },
-    );
+    send_answer_delta(app, session_id, &delta);
 }
 
 struct StreamDispatchRequest {
@@ -729,6 +783,93 @@ struct StreamDispatchRequest {
     source: String,
     ocr_elapsed_ms: Option<u64>,
     image_jpeg: Option<Vec<u8>>,
+    /// The loading card already sent the chat store and opened the deck; only the
+    /// `hud:answer-init` with the real prompt is still needed.
+    loading_card_shown: bool,
+    /// Auto-answer guess: run the request, but show nothing (no chat entry, no deck, no
+    /// deltas) until this turns true. Dropping the task before then leaves no trace.
+    release: Option<tokio::sync::watch::Receiver<bool>>,
+}
+
+/// Longest wait for a guessed answer that finished before its turn was confirmed.
+const AUTO_ANSWER_RELEASE_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// What the answer entry shows, kept apart because the request itself moves into the stream.
+struct EntryMeta {
+    session_id: String,
+    request_id: String,
+    preview_prompt: String,
+    source: String,
+    ocr_elapsed_ms: Option<u64>,
+    loading_card_shown: bool,
+}
+
+impl EntryMeta {
+    fn of(req: &StreamDispatchRequest) -> Self {
+        Self {
+            session_id: req.session_id.clone(),
+            request_id: req.request_id.clone(),
+            preview_prompt: req.preview_prompt.clone(),
+            source: req.source.clone(),
+            ocr_elapsed_ms: req.ocr_elapsed_ms,
+            loading_card_shown: req.loading_card_shown,
+        }
+    }
+}
+
+/// Adds the answer entry to the chat store, opens the deck if needed, and sends
+/// `hud:answer-init`.
+fn show_answer_entry(
+    app: &AppHandle,
+    state: &AppState,
+    settings: &AppSettings,
+    req: &EntryMeta,
+    model_prompt: &str,
+) -> Result<(), String> {
+    if let Ok(mut chats) = state.chats.lock() {
+        chats.upsert_entry_init(
+            &req.session_id,
+            StoredAnswerEntry {
+                id: req.request_id.clone(),
+                prompt: req.preview_prompt.clone(),
+                // Follow-ups replay this, not the short preview (and never an empty message).
+                model_prompt: model_prompt.to_string(),
+                source: req.source.clone(),
+                skill_id: settings.active_skill.clone(),
+                provider: None,
+                model: None,
+                latency_ms: None,
+                ocr_elapsed_ms: req.ocr_elapsed_ms,
+                content: String::new(),
+                streaming: true,
+                error: None,
+                created_at: now_ms(),
+            },
+        );
+        if !req.loading_card_shown {
+            let _ = app.emit("hud:chats-updated", &*chats);
+        }
+    }
+    // Auto-Watch ticks and answers that finish capture after a Hide must not show the deck.
+    // After a loading card the deck is already open.
+    if !req.loading_card_shown {
+        state
+            .coordinator
+            .open_answer_deck_if_visible(app, settings.window_gap_px)?;
+    }
+
+    let mut init_payload = serde_json::json!({
+        "sessionId": req.session_id,
+        "requestId": req.request_id,
+        "prompt": req.preview_prompt,
+        "source": req.source,
+        "skillId": settings.active_skill,
+    });
+    if let Some(ms) = req.ocr_elapsed_ms {
+        init_payload["ocrElapsedMs"] = serde_json::json!(ms);
+    }
+    let _ = app.emit_to("answer", "hud:answer-init", init_payload);
+    Ok(())
 }
 
 async fn dispatch_answer_prompt(
@@ -744,52 +885,24 @@ async fn dispatch_answer_prompt(
         .map_err(|_| "profile lock poisoned".to_string())?
         .clone();
 
-    let history_for_session = if let Ok(mut chats) = state.chats.lock() {
-        let hist = chats.history_messages_for(&req.session_id);
-        chats.upsert_entry_init(
-            &req.session_id,
-            StoredAnswerEntry {
-                id: req.request_id.clone(),
-                prompt: req.preview_prompt.clone(),
-                // Follow-ups replay this, not the short preview (and never an empty message).
-                model_prompt: replay_prompt_text(&req.prompt, req.image_jpeg.is_some()),
-                source: req.source.clone(),
-                skill_id: settings.active_skill.clone(),
-                provider: None,
-                model: None,
-                latency_ms: None,
-                ocr_elapsed_ms: req.ocr_elapsed_ms,
-                content: String::new(),
-                streaming: true,
-                error: None,
-                created_at: now_ms(),
-            },
-        );
-        let _ = app.emit("hud:chats-updated", &*chats);
-        hist
-    } else {
-        state.pipeline.snapshot_history()
-    };
+    let history_for_session = state
+        .chats
+        .lock()
+        .map(|chats| chats.history_messages_for(&req.session_id))
+        .unwrap_or_else(|_| state.pipeline.snapshot_history());
+    let model_prompt = replay_prompt_text(&req.prompt, req.image_jpeg.is_some());
 
     if state.panic_generation.load(Ordering::Acquire) != start_panic_gen {
         return Err("Cancelled by panic wipe".to_string());
     }
-    // Auto-Watch ticks and answers that finish capture after a Hide must not show the deck.
-    state
-        .coordinator
-        .open_answer_deck_if_visible(app, settings.window_gap_px)?;
-
-    let mut init_payload = serde_json::json!({
-        "sessionId": req.session_id,
-        "requestId": req.request_id,
-        "prompt": req.preview_prompt,
-        "source": req.source,
-        "skillId": settings.active_skill,
-    });
-    if let Some(ms) = req.ocr_elapsed_ms {
-        init_payload["ocrElapsedMs"] = serde_json::json!(ms);
+    // A guessed answer stays hidden until its turn is confirmed.
+    let release = req.release.clone();
+    let req_meta = EntryMeta::of(&req);
+    let mut shown = release.is_none();
+    if shown {
+        show_answer_entry(app, state, &settings, &req_meta, &model_prompt)?;
     }
-    let _ = app.emit_to("answer", "hud:answer-init", init_payload);
+    let mut held: Vec<StreamDelta> = Vec::new();
 
     let target_session_id = req.session_id.clone();
     let request_id_copy = req.request_id.clone();
@@ -798,7 +911,7 @@ async fn dispatch_answer_prompt(
     let mut last_latency: Option<u64> = None;
     let mut last_error: Option<String> = None;
     let mut partial_answer = String::new();
-
+    let mut batcher = ChunkBatcher::default();
     let stream_res = state
         .pipeline
         .run_prompt_with_stream(
@@ -837,20 +950,50 @@ async fn dispatch_answer_prompt(
                 {
                     partial_answer.push_str(text);
                 }
-                let _ = app.emit_to(
-                    "answer",
-                    "hud:answer-delta",
-                    SessionDeltaEvent {
-                        session_id: &target_session_id,
-                        delta: &delta,
-                    },
-                );
+                if !shown {
+                    let released = release.as_ref().is_some_and(|rx| *rx.borrow());
+                    if !released
+                        || show_answer_entry(app, state, &settings, &req_meta, &model_prompt)
+                            .is_err()
+                    {
+                        held.push(delta);
+                        return;
+                    }
+                    shown = true;
+                    for earlier in held.drain(..) {
+                        batcher.push(earlier, |batch| {
+                            send_answer_delta(app, &target_session_id, &batch);
+                        });
+                    }
+                }
+                batcher.push(delta, |batch| {
+                    send_answer_delta(app, &target_session_id, &batch);
+                });
             },
         )
         .await;
 
     if state.panic_generation.load(Ordering::Acquire) != start_panic_gen {
         return Err("Cancelled by panic wipe".to_string());
+    }
+
+    if !shown {
+        // The answer finished before its turn was confirmed: wait for the confirmation.
+        let Some(mut rx) = release else {
+            return Err("answer was never shown".to_string());
+        };
+        let confirmed = tokio::time::timeout(AUTO_ANSWER_RELEASE_WAIT, rx.wait_for(|r| *r))
+            .await
+            .is_ok_and(|r| r.is_ok());
+        if !confirmed || state.panic_generation.load(Ordering::Acquire) != start_panic_gen {
+            return Err("auto-answer guess was not confirmed".to_string());
+        }
+        show_answer_entry(app, state, &settings, &req_meta, &model_prompt)?;
+        for earlier in held.drain(..) {
+            batcher.push(earlier, |batch| {
+                send_answer_delta(app, &target_session_id, &batch);
+            });
+        }
     }
 
     let (final_content, final_error) = match &stream_res {
@@ -872,7 +1015,7 @@ async fn dispatch_answer_prompt(
             final_content,
             final_error,
         );
-        let _ = save_chats(app, &chats);
+        save_chats_in_background(app, &chats);
         sync_active_chat_history(state, &chats);
         let _ = app.emit("hud:chats-updated", &*chats);
     }
@@ -897,6 +1040,8 @@ async fn capture_and_solve(
     if let Some(err) = ai_routes_readiness_error(&settings.routes) {
         return Err(err);
     }
+    // Open the AI connection while the screen is captured and read.
+    ai::router::prewarm_first_route(&state.pipeline.stream_client, &settings.routes);
     let (scale, origin_override) = if rect.is_some() {
         app.get_webview_window("snipper")
             .map(|w| {
@@ -917,6 +1062,25 @@ async fn capture_and_solve(
             .and_then(|w| w.scale_factor().ok())
             .unwrap_or(1.0);
         (s, None)
+    };
+
+    // A region snip comes from the snipper: close it here instead of in the frontend, and cut
+    // the region from the frame grabbed when it opened.
+    let frozen = if rect.is_some() {
+        let frozen = state
+            .pipeline
+            .snip_frame
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take());
+        let _ = state.coordinator.close_snipper(&app, &settings.stealth);
+        if frozen.is_none() {
+            // Live grab: let the snipper's dim layer leave the screen first.
+            tokio::time::sleep(std::time::Duration::from_millis(90)).await;
+        }
+        frozen
+    } else {
+        None
     };
 
     let panic_gen = state.panic_generation.load(Ordering::Acquire);
@@ -953,6 +1117,7 @@ async fn capture_and_solve(
             origin_override,
             &settings_for_cap,
             skip_if_unchanged,
+            frozen,
         )
     })
     .await
@@ -994,6 +1159,8 @@ async fn capture_and_solve(
             source: source_kind.to_string(),
             ocr_elapsed_ms: summary.ocr_elapsed_ms,
             image_jpeg: jpeg,
+            loading_card_shown: !skip_if_unchanged,
+            release: None,
         },
     )
     .await
@@ -1033,6 +1200,8 @@ async fn ask_ai_prompt(
             source: source.unwrap_or_else(|| "chat".to_string()),
             ocr_elapsed_ms: None,
             image_jpeg: None,
+            loading_card_shown: false,
+            release: None,
         },
     )
     .await
@@ -1097,6 +1266,8 @@ async fn solve_dropped_file(
             source: "screen".to_string(),
             ocr_elapsed_ms: prepared.ocr_elapsed_ms,
             image_jpeg: prepared.image_jpeg,
+            loading_card_shown: true,
+            release: None,
         },
     )
     .await
@@ -1710,16 +1881,30 @@ fn register_global_shortcuts(app: &AppHandle) {
                     }
                 }
                 "snap" => {
-                    let _ = app_handle.emit("hud:shortcut-snap", ());
+                    // Start the capture here instead of going through the pill's JS and back.
+                    let app = app_handle.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let request_id = next_request_id("snap");
+                        let res = capture_and_solve(
+                            app.clone(),
+                            app.state::<AppState>(),
+                            request_id,
+                            None,
+                            None,
+                            false,
+                        )
+                        .await;
+                        if let Err(err) = res {
+                            let _ = app.emit_to("pill", "hud:feature-error", &err);
+                        }
+                    });
                 }
                 "snip" => {
                     let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
                     if let Some(err) = ai_routes_readiness_error(&settings.routes) {
                         let _ = app_handle.emit_to("pill", "hud:feature-error", &err);
                     } else {
-                        let _ = state
-                            .coordinator
-                            .open_snipper(app_handle, &settings.stealth);
+                        let _ = open_snipper_frozen(app_handle, &state, &settings.stealth);
                         let _ = app_handle.emit("hud:shortcut-snip", ());
                     }
                 }
@@ -1800,12 +1985,13 @@ pub fn run() {
                 settings: Mutex::new(loaded),
                 profile: Mutex::new(profile),
                 chats: Mutex::new(chats),
-                github_stats_cache: Mutex::new(None),
                 coordinator,
                 pipeline,
                 download_control: DownloadControl::default(),
                 active_download: AtomicBool::new(false),
                 panic_generation: AtomicU64::new(0),
+                answer_stream: Mutex::new(None),
+                auto_answer: auto_answer::AutoAnswer::default(),
                 updater: UpdaterRuntime::new(env!("CARGO_PKG_VERSION")),
                 #[cfg(target_os = "windows")]
                 typer: WindowsKeyTyper::default(),
@@ -1820,6 +2006,7 @@ pub fn run() {
                     .ensure_startup_surfaces(&startup_handle, &current);
 
                 tokio::time::sleep(std::time::Duration::from_millis(1600)).await;
+                ai::router::prewarm_first_route(&st.pipeline.stream_client, &current.routes);
                 let _ = st.updater.check_for_update(&startup_handle, true).await;
             });
             let whisper_idle = Arc::clone(&app.state::<AppState>().pipeline.whisper);
@@ -1855,7 +2042,6 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_app_state,
-            get_github_repo_stats,
             update_settings,
             reset_settings_to_defaults,
             restart_onboarding,
@@ -1866,6 +2052,7 @@ pub fn run() {
             set_pill_popover,
             set_pill_banner,
             open_answer_deck,
+            register_answer_stream,
             close_answer_deck,
             open_snipper,
             close_snipper,
@@ -1942,9 +2129,9 @@ mod tests {
     #[test]
     fn web_links_keep_query_parameters_and_shell_metacharacters_intact() {
         assert_eq!(
-            checked_web_url("  https://github.com/TechyCSR/OpenCluely/issues?q=is%3Aopen&page=2 ")
+            checked_web_url("  https://github.com/example/project/issues?q=is%3Aopen&page=2 ")
                 .as_deref(),
-            Ok("https://github.com/TechyCSR/OpenCluely/issues?q=is%3Aopen&page=2")
+            Ok("https://github.com/example/project/issues?q=is%3Aopen&page=2")
         );
         assert_eq!(
             checked_web_url("https://example.com/?a=1&calc").as_deref(),

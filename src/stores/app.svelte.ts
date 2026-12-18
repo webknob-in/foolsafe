@@ -9,7 +9,6 @@ import type {
   CaptureRect,
   ChatSession,
   ChatStorePayload,
-  GitHubRepoStats,
   HudVisibilitySnapshot,
   LlmProviderId,
   LogEntry,
@@ -42,8 +41,9 @@ export const defaultSettings: AppSettings = {
   whisperModel: 'small.q5_0',
   geminiLiveModel: 'gemini-3.5-transcribe-live',
   whisperLanguage: 'en',
-  vadSilenceMs: 1800,
+  vadSilenceMs: 900,
   liveCaptions: true,
+  autoAnswerInterviewer: false,
   ocrPreferTextFastPath: true,
   liveWatchEnabled: false,
   liveWatchIntervalMs: 2500,
@@ -58,7 +58,12 @@ export const defaultSettings: AppSettings = {
   windowGapPx: 10,
   routes: [
     { provider: 'gemini', model: 'gemini-2.5-flash', enabled: true },
-    { provider: 'groq', model: 'openai/gpt-oss-120b', enabled: false },
+    {
+      provider: 'groq',
+      model: 'openai/gpt-oss-120b',
+      visionModel: 'qwen/qwen3.8-27b',
+      enabled: false,
+    },
     { provider: 'openrouter', model: 'openrouter/auto', enabled: false },
     { provider: 'openai', model: 'gpt-4.1-mini', enabled: false },
     { provider: 'anthropic', model: 'claude-sonnet-4-20250514', enabled: false },
@@ -75,6 +80,8 @@ export const defaultSettings: AppSettings = {
       enabled: false,
     },
   ],
+  maxOutputTokens: 4096,
+  firstTokenTimeoutMs: 8000,
   typerWpm: 88,
   typerTrimIndent: true,
   typerDelaySecs: 5,
@@ -86,9 +93,6 @@ export function createHudClient() {
   return {
     async bootstrap(): Promise<AppBootstrapPayload> {
       return invoke<AppBootstrapPayload>('get_app_state');
-    },
-    async getGitHubStats(): Promise<GitHubRepoStats> {
-      return invoke<GitHubRepoStats>('get_github_repo_stats');
     },
     async updateSettings(next: AppSettings): Promise<StealthStatus> {
       return invoke<StealthStatus>('update_settings', { next });
@@ -309,11 +313,17 @@ export function createHudClient() {
     onAnswerDelta(cb: (delta: StreamDelta) => void) {
       return listen<StreamDelta>('hud:answer-delta', (e) => cb(e.payload));
     },
+    /** Answer window only: receive stream deltas on a Channel (lower latency than events). */
+    async registerAnswerStream(cb: (delta: StreamDelta) => void): Promise<() => void> {
+      const onEvent = new Channel<StreamDelta>();
+      onEvent.onmessage = (delta) => cb(delta);
+      await invoke('register_answer_stream', { onEvent });
+      return () => {
+        onEvent.onmessage = () => {};
+      };
+    },
     onTranscriptLine(cb: (line: TranscriptLine) => void) {
       return listen<TranscriptLine>('hud:transcript-line', (e) => cb(e.payload));
-    },
-    onShortcutSnap(cb: () => void) {
-      return listen('hud:shortcut-snap', () => cb());
     },
     onShortcutMic(cb: () => void) {
       return listen('hud:shortcut-mic', () => cb());

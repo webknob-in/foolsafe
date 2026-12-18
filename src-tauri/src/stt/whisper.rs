@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
-use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+use whisper_rs::{
+    FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState,
+};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -111,7 +113,10 @@ fn should_unload_after_idle(elapsed: Duration, threshold: Duration) -> bool {
 
 struct LoadedWhisper {
     model_id: WhisperModelId,
-    ctx: WhisperContext,
+    /// Kept alive for `state`, which holds a reference to the model.
+    _ctx: WhisperContext,
+    /// Reused for every turn. Creating it allocates the model's working buffers each time.
+    state: WhisperState,
     last_used: Instant,
 }
 
@@ -176,16 +181,21 @@ impl WhisperEngine {
         }
     }
 
-    pub fn transcribe_pcm(
-        &self,
-        model_id: WhisperModelId,
-        language: &str,
-        samples_16khz: &[f32],
-    ) -> Result<String, String> {
-        if samples_16khz.is_empty() {
-            return Ok(String::new());
-        }
+    /// Loads the model (and its working state) if it is not loaded yet, so the first turn of a
+    /// listen does not wait for it.
+    pub fn preload(&self, model_id: WhisperModelId) -> Result<(), String> {
+        let mut guard = self
+            .loaded
+            .lock()
+            .map_err(|_| "whisper context lock poisoned".to_string())?;
+        self.ensure_loaded(&mut guard, model_id).map(|_| ())
+    }
 
+    fn ensure_loaded<'a>(
+        &self,
+        guard: &'a mut Option<LoadedWhisper>,
+        model_id: WhisperModelId,
+    ) -> Result<&'a mut LoadedWhisper, String> {
         let path = self.model_path(model_id);
         if !path.is_file() {
             return Err(format!(
@@ -194,35 +204,57 @@ impl WhisperEngine {
                 path.display()
             ));
         }
+        let needs_reload = guard.as_ref().is_none_or(|m| m.model_id != model_id);
+        if needs_reload {
+            // Free the old model before the new one is read.
+            *guard = None;
+            let params = WhisperContextParameters::default();
+            let ctx = WhisperContext::new_with_params(&path, params)
+                .map_err(|e| format!("failed loading whisper GGML model: {e}"))?;
+            let state = ctx
+                .create_state()
+                .map_err(|e| format!("failed creating whisper state: {e}"))?;
+            *guard = Some(LoadedWhisper {
+                model_id,
+                _ctx: ctx,
+                state,
+                last_used: Instant::now(),
+            });
+        }
+        let active = guard
+            .as_mut()
+            .ok_or_else(|| "whisper context missing".to_string())?;
+        active.last_used = Instant::now();
+        Ok(active)
+    }
+
+    /// Transcribes one utterance. When `abort` is set to true during the run, whisper stops and
+    /// an empty text comes back (used for live captions that a finished turn replaces).
+    pub fn transcribe_pcm(
+        &self,
+        model_id: WhisperModelId,
+        language: &str,
+        samples_16khz: &[f32],
+        abort: Option<Arc<AtomicBool>>,
+    ) -> Result<String, String> {
+        if samples_16khz.is_empty() {
+            return Ok(String::new());
+        }
 
         let mut guard = self
             .loaded
             .lock()
             .map_err(|_| "whisper context lock poisoned".to_string())?;
-
-        let needs_reload = guard.as_ref().is_none_or(|m| m.model_id != model_id);
-        if needs_reload {
-            let params = WhisperContextParameters::default();
-            let ctx = WhisperContext::new_with_params(&path, params)
-                .map_err(|e| format!("failed loading whisper GGML model: {e}"))?;
-            *guard = Some(LoadedWhisper {
-                model_id,
-                ctx,
-                last_used: Instant::now(),
-            });
+        if abort.as_ref().is_some_and(|a| a.load(Ordering::Acquire)) {
+            return Ok(String::new());
         }
-
-        let active = guard
-            .as_mut()
-            .ok_or_else(|| "whisper context missing".to_string())?;
-        active.last_used = Instant::now();
-
-        let mut state = active
-            .ctx
-            .create_state()
-            .map_err(|e| format!("failed creating whisper state: {e}"))?;
+        let active = self.ensure_loaded(&mut guard, model_id)?;
+        let state = &mut active.state;
 
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+        if let Some(flag) = abort.clone() {
+            params.set_abort_callback_safe(move || flag.load(Ordering::Acquire));
+        }
         let threads = std::thread::available_parallelism()
             .map(|n| n.get().clamp(2, 8) as i32)
             .unwrap_or(4);
@@ -241,9 +273,11 @@ impl WhisperEngine {
         params.set_detect_language(false);
         params.set_language(language.as_deref());
 
-        state
-            .full(params, samples_16khz)
-            .map_err(|e| format!("whisper transcription failed: {e}"))?;
+        let run = state.full(params, samples_16khz);
+        if abort.as_ref().is_some_and(|a| a.load(Ordering::Acquire)) {
+            return Ok(String::new());
+        }
+        run.map_err(|e| format!("whisper transcription failed: {e}"))?;
 
         let mut out = String::new();
         for seg in state.as_iter() {
@@ -257,7 +291,6 @@ impl WhisperEngine {
                 }
             }
         }
-        drop(state);
         active.last_used = Instant::now();
 
         if is_whisper_hallucination(&out) {

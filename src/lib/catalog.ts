@@ -25,6 +25,7 @@ export const BUILTIN_SKILLS: readonly SkillMeta[] = [
     shortLabel: 'DSA',
     description: 'Optimal algorithms, clean code, and Big-O complexity.',
     requiresCodeLanguage: true,
+    codeSidebar: true,
   },
   {
     id: 'system_design',
@@ -58,6 +59,7 @@ export const BUILTIN_SKILLS: readonly SkillMeta[] = [
     shortLabel: 'Web',
     description: 'Frontend/backend bugs, APIs, React/Svelte, CSS, and SQL fixes.',
     requiresCodeLanguage: true,
+    codeSidebar: true,
   },
   {
     id: 'general',
@@ -155,6 +157,11 @@ export const GLOBAL_SHORTCUTS: readonly ShortcutMeta[] = [
 
 export function findSkill(skillId: string): SkillMeta {
   return BUILTIN_SKILLS.find((s) => s.id === skillId) ?? BUILTIN_SKILLS[0];
+}
+
+/** True only for the built-in modes that use the Code Sidebar (an unknown id never does). */
+export function skillUsesCodeSidebar(skillId: string): boolean {
+  return BUILTIN_SKILLS.find((s) => s.id === skillId)?.codeSidebar === true;
 }
 
 export function findLanguage(languageId: string): CodingLanguageMeta {

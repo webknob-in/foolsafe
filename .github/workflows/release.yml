@@ -185,10 +185,6 @@ jobs:
             $handle = $null
             if ($entry -match '(?:\d+\+)?([A-Za-z0-9-]+)@users\.noreply\.github\.com') {
               $handle = "@$($Matches[1])"
-            } elseif ($entry -match 'csr\.info\.in@gmail\.com|^CSR\|') {
-              $handle = "@TechyCSR"
-            } elseif ($entry -match 'ypranay56@gmail\.com|^Dev-On-Repeat\|') {
-              $handle = "@Dev-On-Repeat"
             } elseif ($entry -match '^([^|<]+)') {
               $name = $Matches[1].Trim()
               if ($name -match '^[A-Za-z0-9][A-Za-z0-9-]*$') { $handle = "@$name" }
@@ -229,7 +225,7 @@ jobs:
               platforms = @{
                 "windows-x86_64" = @{
                   signature = $sig
-                  url       = "https://github.com/TechyCSR/OpenCluely/releases/download/$env:GITHUB_REF_NAME/$env:EXE_NAME"
+                  url       = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:GITHUB_REF_NAME/$env:EXE_NAME"
                 }
               }
             } | ConvertTo-Json -Depth 4

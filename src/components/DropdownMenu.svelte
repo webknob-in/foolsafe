@@ -16,6 +16,8 @@
     align?: 'left' | 'right';
     maxHeightClass?: string;
     collapseSignal?: number;
+    /** 'obsidian' is the overlay pill style; 'classic' is the Settings style. */
+    variant?: 'classic' | 'obsidian';
     onSelect: (id: string) => void;
     onOpenChange?: (open: boolean) => void;
   }
@@ -27,10 +29,12 @@
     align = 'left',
     maxHeightClass = 'max-h-[196px]',
     collapseSignal = 0,
+    variant = 'classic',
     onSelect,
     onOpenChange,
   }: Props = $props();
   let open = $state(false);
+  const ob = $derived(variant === 'obsidian');
   let menuRoot = $state<HTMLDivElement | null>(null);
 
   const selected = $derived(options.find((o) => o.id === value) ?? options[0]);
@@ -93,18 +97,25 @@
   <button
     type="button"
     onclick={() => setOpen(!open)}
-    class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-white/10 transition-colors cursor-pointer"
+    aria-haspopup="listbox"
+    aria-expanded={open}
+    class={ob
+      ? 'inline-flex h-7 items-center gap-1 rounded-ctl px-1.5 text-label-md text-on-surface transition-colors duration-[120ms] ease-state cursor-pointer hover:bg-surface-container-high ' +
+        (open ? 'bg-surface-container-high' : '')
+      : 'inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-white/10 transition-colors cursor-pointer'}
   >
     <span class={compact ? 'truncate max-w-[84px]' : 'truncate max-w-[200px]'}>
       {compact ? (selected?.shortLabel ?? selected?.label) : selected?.label}
     </span>
-    <ChevronDown class="w-3 h-3 text-slate-400 transition-transform {open ? 'rotate-180' : ''}" />
+    <ChevronDown class="w-3 h-3 transition-transform {ob ? 'text-on-surface-variant' : 'text-slate-400'} {open ? 'rotate-180' : ''}" />
   </button>
 
   {#if open}
     <div
       role="listbox"
-      class="absolute {align === 'right' ? 'right-0' : 'left-0'} mt-1.5 z-50 min-w-[196px] {maxHeightClass} overflow-y-auto hud-scroll rounded-xl border border-white/15 bg-[#0e1118]/95 backdrop-blur-2xl p-1 shadow-2xl"
+      class="absolute {align === 'right' ? 'right-0' : 'left-0'} mt-1.5 z-50 min-w-[196px] {maxHeightClass} overflow-y-auto hud-scroll p-1 {ob
+        ? 'rounded-panel border border-outline-variant bg-surface-container-low font-ui'
+        : 'rounded-xl border border-white/15 bg-[#0e1118]/95 backdrop-blur-2xl shadow-2xl'}"
     >
       {#each options as option (option.id)}
         <button
@@ -112,18 +123,22 @@
           role="option"
           aria-selected={option.id === value}
           onclick={() => handlePick(option.id)}
-          class="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] transition-colors cursor-pointer {option.id === value
-            ? 'bg-emerald-500/15 text-emerald-200'
-            : 'text-slate-200 hover:bg-white/10'}"
+          class="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left transition-colors cursor-pointer {ob
+            ? 'rounded-ctl text-label-md ' +
+              (option.id === value
+                ? 'bg-surface-container-high text-on-surface'
+                : 'text-on-surface-variant hover:bg-surface-container hover:text-on-surface')
+            : 'rounded-lg text-[11px] ' +
+              (option.id === value ? 'bg-emerald-500/15 text-emerald-200' : 'text-slate-200 hover:bg-white/10')}"
         >
           <span class="flex flex-col">
             <span class="font-medium">{option.label}</span>
             {#if option.description}
-              <span class="text-[10px] text-slate-400 leading-tight">{option.description}</span>
+              <span class="{ob ? 'text-[11px] text-on-surface-variant font-normal' : 'text-[10px] text-slate-400'} leading-tight">{option.description}</span>
             {/if}
           </span>
           {#if option.id === value}
-            <Check class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <Check class="w-3.5 h-3.5 shrink-0 {ob ? 'text-on-surface' : 'text-emerald-400'}" />
           {/if}
         </button>
       {/each}

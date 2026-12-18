@@ -2,12 +2,85 @@
 @import "@fontsource/inter/latin-500.css";
 @import "@fontsource/inter/latin-600.css";
 @import "@fontsource/inter/latin-700.css";
+/* Overlay fonts (pill, answer box, snipper), bundled so the overlay never fetches fonts. */
+@import "@fontsource/instrument-sans/latin-400.css";
+@import "@fontsource/instrument-sans/latin-500.css";
+@import "@fontsource/instrument-sans/latin-600.css";
+@import "@fontsource/spline-sans-mono/latin-400.css";
+@import "@fontsource/spline-sans-mono/latin-500.css";
+@import "@fontsource/red-hat-display/latin-600.css";
 @import "tailwindcss";
 @import "katex/dist/katex.min.css";
 
 @font-face {
   font-family: "OpenCluelySystemInter";
   src: local("Inter");
+}
+
+/*
+ * Obsidian design tokens for the main overlay (from design/stitch/DESIGN.md, dark scheme).
+ * Names avoid Tailwind's defaults (radius-sm, font-mono, ...) so Settings and Onboarding keep their look.
+ */
+@theme {
+  --color-background: #0e0e0e;
+  --color-surface: #131313;
+  --color-surface-bright: #393939;
+  --color-surface-container-lowest: #0e0e0e;
+  --color-surface-container-low: #1c1b1b;
+  --color-surface-container: #201f1f;
+  --color-surface-container-high: #2a2a2a;
+  --color-surface-container-highest: #353534;
+  --color-on-surface: #e5e2e1;
+  --color-on-surface-variant: #b4b4b7;
+  --color-outline: #919095;
+  --color-outline-variant: #2e2e32;
+  --color-primary: #c8c5ca;
+  --color-on-primary: #303033;
+  /* Emerald: live listening, detection and "protected" status only. */
+  --color-secondary: #4ae176;
+  --color-secondary-container: #005321;
+  --color-on-secondary-container: #c5ffc9;
+  /* Red: stop, abort and error states only. */
+  --color-error: #ffb4ab;
+  --color-error-container: #2a1515;
+  /* Amber: click-through and paused states (not in the Stitch palette). */
+  --color-caution: #f2c46d;
+
+  --font-ui: "Instrument Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-code: "Spline Sans Mono", "Cascadia Mono", Consolas, monospace;
+  --font-display: "Red Hat Display", "Instrument Sans", "Segoe UI", sans-serif;
+
+  --text-title-md: 15px;
+  --text-title-md--line-height: 20px;
+  --text-title-md--letter-spacing: -0.1px;
+  --text-title-md--font-weight: 600;
+  --text-body-md: 14px;
+  --text-body-md--line-height: 22px;
+  --text-body-sm: 13px;
+  --text-body-sm--line-height: 18px;
+  --text-label-lg: 13px;
+  --text-label-lg--line-height: 18px;
+  --text-label-lg--font-weight: 500;
+  --text-label-md: 12px;
+  --text-label-md--line-height: 16px;
+  --text-label-md--letter-spacing: 0.1px;
+  --text-label-md--font-weight: 500;
+  --text-mono-sm: 12px;
+  --text-mono-sm--line-height: 16px;
+  --text-mono-sm--letter-spacing: 0.4px;
+  --text-mono-sm--font-weight: 500;
+  --text-mono-xs: 11px;
+  --text-mono-xs--line-height: 14px;
+  --text-mono-xs--letter-spacing: 0.6px;
+  --text-mono-xs--font-weight: 500;
+
+  --radius-chip: 6px;
+  --radius-ctl: 8px;
+  --radius-panel: 12px;
+  --radius-window: 16px;
+
+  --ease-state: ease-out;
+  --ease-enter: cubic-bezier(0.2, 0, 0, 1);
 }
 
 @layer base {
@@ -34,6 +107,7 @@
   }
 }
 
+/* Settings and Onboarding surface. */
 .hud-surface {
   background: var(--hud-glass-bg);
   backdrop-filter: blur(22px) saturate(140%);
@@ -46,6 +120,23 @@
 
 .hud-surface.opaque-mode {
   background: var(--hud-opaque-bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/*
+ * Overlay surface (pill and answer box). Depth comes from tonal steps and a hairline border,
+ * not shadows. The inline style from the opacity setting overrides the background.
+ */
+.ob-surface {
+  background: rgba(19, 19, 19, 0.86);
+  backdrop-filter: blur(20px) saturate(130%);
+  -webkit-backdrop-filter: blur(20px) saturate(130%);
+  border: 1px solid var(--color-outline-variant);
+}
+
+.ob-surface.opaque-mode {
+  background: var(--color-surface);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -86,4 +177,173 @@
 
 .led-pulse {
   animation: hud-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes ob-caret-blink {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0;
+  }
+}
+
+.caret-blink {
+  animation: ob-caret-blink 0.9s steps(1, end) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .led-pulse,
+  .caret-blink {
+    animation: none;
+  }
+}
+
+/* Rendered model answers (markdown.ts output). */
+.prose-hud {
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  line-height: 21px;
+  color: var(--color-on-surface);
+  overflow-wrap: anywhere;
+}
+
+.prose-hud > * {
+  margin: 0;
+}
+
+.prose-hud > * + * {
+  margin-top: 10px;
+}
+
+.prose-hud h1,
+.prose-hud h2,
+.prose-hud h3,
+.prose-hud h4,
+.prose-hud h5,
+.prose-hud h6 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  color: var(--color-on-surface);
+  letter-spacing: -0.15px;
+}
+
+.prose-hud h1 {
+  font-size: 17px;
+  line-height: 24px;
+}
+
+.prose-hud h2 {
+  font-size: 15.5px;
+  line-height: 22px;
+}
+
+.prose-hud h3 {
+  font-size: 14.5px;
+  line-height: 20px;
+}
+
+.prose-hud h4,
+.prose-hud h5,
+.prose-hud h6 {
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.prose-hud > :is(h1, h2, h3, h4, h5, h6):not(:first-child) {
+  margin-top: 16px;
+}
+
+.prose-hud strong {
+  font-weight: 600;
+  color: var(--color-on-surface);
+}
+
+.prose-hud em {
+  font-style: italic;
+}
+
+.prose-hud ul,
+.prose-hud ol {
+  padding-left: 20px;
+}
+
+.prose-hud ul {
+  list-style: disc;
+}
+
+.prose-hud ol {
+  list-style: decimal;
+}
+
+.prose-hud ul ul {
+  list-style: circle;
+}
+
+.prose-hud li + li,
+.prose-hud li > ul,
+.prose-hud li > ol {
+  margin-top: 4px;
+}
+
+.prose-hud li::marker {
+  color: var(--color-on-surface-variant);
+}
+
+.prose-hud li > p + p {
+  margin-top: 6px;
+}
+
+.prose-hud :not(pre) > code {
+  font-family: var(--font-code);
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--color-outline-variant);
+  background: var(--color-surface-container-high);
+  color: var(--color-on-surface);
+}
+
+.prose-hud blockquote {
+  border-left: 2px solid var(--color-outline);
+  padding-left: 12px;
+  color: var(--color-on-surface-variant);
+}
+
+.prose-hud hr {
+  border: 0;
+  border-top: 1px solid var(--color-outline-variant);
+}
+
+/* Block display lets a wide table scroll inside a 520 px answer box. */
+.prose-hud table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.prose-hud th,
+.prose-hud td {
+  border: 1px solid var(--color-outline-variant);
+  padding: 5px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.prose-hud th {
+  background: var(--color-surface-container-low);
+  font-weight: 600;
+}
+
+.prose-hud tr:nth-child(even) td {
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.prose-hud .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 0;
 }

@@ -16,7 +16,8 @@ export type SttEngineMode =
   | 'groq_whisper'
   | 'deepgram'
   | 'azure_rest'
-  | 'gemini_live';
+  | 'gemini_live'
+  | 'deepgram_flux';
 
 export type WhisperModelId = 'base.en.q5_1' | 'small.q5_0' | 'large-v3-turbo-q5_0';
 
@@ -63,12 +64,16 @@ export interface SkillMeta {
   shortLabel: string;
   description: string;
   requiresCodeLanguage?: boolean;
+  /** Code blocks go to the Code Sidebar instead of inline. Only interview coding modes. */
+  codeSidebar?: boolean;
 }
 
 export interface ProviderRoute {
   provider: LlmProviderId;
   model: string;
   baseUrl?: string;
+  /** Vision model for screenshots on Groq, Ollama and Custom routes. */
+  visionModel?: string;
   enabled: boolean;
 }
 
@@ -104,13 +109,6 @@ export interface ChatSession {
 export interface ChatStorePayload {
   sessions: ChatSession[];
   activeSessionId: string;
-}
-
-export interface GitHubRepoStats {
-  stars: number;
-  downloads: number;
-  forks: number;
-  repoUrl: string;
 }
 
 export interface TranscriptLine {
@@ -220,12 +218,18 @@ export interface AppSettings {
   whisperLanguage: string;
   vadSilenceMs: number;
   liveCaptions: boolean;
+  /** Send finished interviewer turns to the AI without a click. */
+  autoAnswerInterviewer?: boolean;
   ocrPreferTextFastPath: boolean;
   liveWatchEnabled: boolean;
   liveWatchIntervalMs: number;
   stealth: StealthConfig;
   windowGapPx: number;
   routes: ProviderRoute[];
+  /** Most answer tokens an OpenAI-compatible route may send. */
+  maxOutputTokens: number;
+  /** Milliseconds a route may take to send its first text before the next route is tried. */
+  firstTokenTimeoutMs: number;
   typerWpm: number;
   typerTrimIndent: boolean;
   typerDelaySecs: number;

@@ -1,4 +1,6 @@
+use std::collections::HashMap;
 use std::slice;
+use std::sync::Mutex;
 use windows::Win32::Security::Credentials::{
     CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW,
     CredWriteW,
@@ -6,6 +8,25 @@ use windows::Win32::Security::Credentials::{
 use windows::core::{HSTRING, PWSTR};
 
 const CREDENTIAL_PREFIX: &str = "OpenCluely:BYOK:";
+
+/// Keys already read from Credential Manager, by provider (`None`: no key stored). A request
+/// used to read Credential Manager for every route; now it is read once. `store_api_key` and
+/// `delete_api_key` keep it current, and [`clear_api_key_cache`] drops it.
+static KEY_CACHE: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
+
+pub fn clear_api_key_cache() {
+    if let Ok(mut cache) = KEY_CACHE.lock() {
+        *cache = None;
+    }
+}
+
+fn cache_key(provider: &str, value: Option<String>) {
+    if let Ok(mut cache) = KEY_CACHE.lock() {
+        cache
+            .get_or_insert_with(HashMap::new)
+            .insert(provider.trim().to_ascii_lowercase(), value);
+    }
+}
 
 fn target_name(provider: &str) -> String {
     format!(
@@ -41,11 +62,25 @@ pub fn store_api_key(provider: &str, secret: &str) -> Result<(), String> {
     };
 
     unsafe { CredWriteW(&cred, 0) }
-        .map_err(|e| format!("CredWriteW failed for provider `{provider}`: {e}"))
+        .map_err(|e| format!("CredWriteW failed for provider `{provider}`: {e}"))?;
+    cache_key(provider, Some(trimmed.to_string()));
+    Ok(())
 }
 
 /// Retrieves a provider API key from Windows Credential Manager if stored.
 pub fn load_api_key(provider: &str) -> Option<String> {
+    let name = provider.trim().to_ascii_lowercase();
+    if let Ok(cache) = KEY_CACHE.lock()
+        && let Some(hit) = cache.as_ref().and_then(|m| m.get(&name))
+    {
+        return hit.clone();
+    }
+    let read = read_api_key(provider);
+    cache_key(provider, read.clone());
+    read
+}
+
+fn read_api_key(provider: &str) -> Option<String> {
     let target = HSTRING::from(target_name(provider));
     let mut cred_ptr: *mut CREDENTIALW = std::ptr::null_mut();
 
@@ -74,6 +109,7 @@ pub fn load_api_key(provider: &str) -> Option<String> {
 pub fn delete_api_key(provider: &str) -> Result<(), String> {
     let target = HSTRING::from(target_name(provider));
     let _ = unsafe { CredDeleteW(&target, CRED_TYPE_GENERIC, None) };
+    cache_key(provider, None);
     Ok(())
 }
 

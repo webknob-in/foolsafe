@@ -1,24 +1,47 @@
-//! Voice worker for the Gemini Live engine. It streams each enabled audio source to its own
-//! Gemini Live session and turns the results into transcript lines for the HUD.
+//! Voice worker for the streaming engines (Gemini Live and Deepgram Flux). It streams each
+//! enabled audio source to its own session and turns the results into transcript lines for
+//! the HUD.
 
 use super::{NEXT_TRANSCRIPT_TURN, TranscriptEventPayload, now_ms, speaker_label};
 use crate::platform::traits::{AudioChunk, AudioSourceKind};
 use crate::stt::gemini_live::{self, GeminiLiveConfig, LiveEvent, LiveInput};
+use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tracing::warn;
 
-/// Longest wait for the last Gemini Live words after a stop request.
-const GEMINI_LIVE_STOP_WAIT: Duration = Duration::from_secs(5);
+/// Longest wait for the last words after a stop request.
+const LIVE_STOP_WAIT: Duration = Duration::from_secs(5);
 
-/// Output of the Gemini Live voice worker. The caller maps it to HUD events.
+/// Output of the streaming voice worker. The caller maps it to HUD events.
 #[derive(Debug)]
 pub enum VoiceUpdate {
     Line(TranscriptEventPayload),
+    /// Early end-of-turn guess (Deepgram Flux), with the turn's text so far.
+    Eager {
+        source: AudioSourceKind,
+        text: String,
+    },
+    /// The speaker went on after an `Eager` guess.
+    Resumed {
+        source: AudioSourceKind,
+    },
     Error(String),
     Stopped,
+}
+
+/// Where one session sends its events: the worker, tagged with the session's audio source.
+pub struct LiveEventSink {
+    source: AudioSourceKind,
+    events: mpsc::UnboundedSender<(AudioSourceKind, LiveEvent)>,
+}
+
+impl LiveEventSink {
+    pub fn send(&self, event: LiveEvent) {
+        let _ = self.events.send((self.source, event));
+    }
 }
 
 type LiveInputs = Vec<(AudioSourceKind, mpsc::UnboundedSender<LiveInput>)>;
@@ -39,11 +62,30 @@ impl Drop for Sessions {
     }
 }
 
-/// Streams each enabled audio source to its own Gemini Live session, so the speaker label stays
-/// correct, and forwards captions and finished turns. A fatal session error (bad key, unknown
-/// model, quota) stops the capture at once, so the microphone does not stay open.
+/// The streaming worker with Gemini Live sessions.
 pub async fn run_gemini_live_worker<E, S>(
     config: GeminiLiveConfig,
+    sources: Vec<AudioSourceKind>,
+    rx: mpsc::UnboundedReceiver<AudioChunk>,
+    err_rx: mpsc::UnboundedReceiver<(AudioSourceKind, String)>,
+    stop_rx: tokio::sync::oneshot::Receiver<()>,
+    emit: E,
+    stop_capture: S,
+) where
+    E: FnMut(VoiceUpdate) + Send + 'static,
+    S: FnOnce() + Send + 'static,
+{
+    let start = move |input, sink: LiveEventSink| {
+        gemini_live::run_stream(config.clone(), input, move |event| sink.send(event))
+    };
+    run_live_worker(start, sources, rx, err_rx, stop_rx, emit, stop_capture).await;
+}
+
+/// Streams each enabled audio source to its own session (opened by `start`), so the speaker
+/// label stays correct, and forwards captions and finished turns. A fatal session error (bad
+/// key, unknown model, quota) stops the capture at once, so the microphone does not stay open.
+pub async fn run_live_worker<St, Fut, E, S>(
+    start: St,
     sources: Vec<AudioSourceKind>,
     mut rx: mpsc::UnboundedReceiver<AudioChunk>,
     mut err_rx: mpsc::UnboundedReceiver<(AudioSourceKind, String)>,
@@ -51,6 +93,8 @@ pub async fn run_gemini_live_worker<E, S>(
     mut emit: E,
     stop_capture: S,
 ) where
+    St: Fn(mpsc::UnboundedReceiver<LiveInput>, LiveEventSink) -> Fut,
+    Fut: Future<Output = ()> + Send + 'static,
     E: FnMut(VoiceUpdate) + Send + 'static,
     S: FnOnce() + Send + 'static,
 {
@@ -61,14 +105,11 @@ pub async fn run_gemini_live_worker<E, S>(
     };
     for source in sources {
         let (input_tx, input_rx) = mpsc::unbounded_channel::<LiveInput>();
-        let events = event_tx.clone();
-        sessions.tasks.push(tokio::spawn(gemini_live::run_stream(
-            config.clone(),
-            input_rx,
-            move |event| {
-                let _ = events.send((source, event));
-            },
-        )));
+        let sink = LiveEventSink {
+            source,
+            events: event_tx.clone(),
+        };
+        sessions.tasks.push(tokio::spawn(start(input_rx, sink)));
         sessions.inputs.push((source, input_tx));
     }
     drop(event_tx);
@@ -122,11 +163,11 @@ pub async fn run_gemini_live_worker<E, S>(
     for (_, input) in inputs.drain(..) {
         let _ = input.send(LiveInput::Finish);
     }
-    let deadline = tokio::time::Instant::now() + GEMINI_LIVE_STOP_WAIT;
+    let deadline = tokio::time::Instant::now() + LIVE_STOP_WAIT;
     while let Ok(Some((source, event))) = tokio::time::timeout_at(deadline, event_rx.recv()).await {
         match event {
             LiveEvent::Fatal(message) => {
-                warn!(error = %message, "Gemini Live session failed while stopping");
+                warn!(error = %message, "voice session failed while stopping");
             }
             event => emit_live_line(&mut emit, source, event),
         }
@@ -148,6 +189,14 @@ fn emit_live_line<E: FnMut(VoiceUpdate)>(emit: &mut E, source: AudioSourceKind, 
         LiveEvent::Final(text) => {
             let seq = NEXT_TRANSCRIPT_TURN.fetch_add(1, Ordering::AcqRel) + 1;
             (format!("turn-{seq}"), text, true)
+        }
+        LiveEvent::EagerFinal(text) => {
+            emit(VoiceUpdate::Eager { source, text });
+            return;
+        }
+        LiveEvent::Resumed => {
+            emit(VoiceUpdate::Resumed { source });
+            return;
         }
         LiveEvent::Fatal(_) => return,
     };

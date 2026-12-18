@@ -56,6 +56,7 @@ export function checkVoiceReadiness(
       }
       return READY_STATUS;
     case 'deepgram':
+    case 'deepgram_flux':
       if (!apiKeysConfigured.deepgram) {
         return {
           ready: false,

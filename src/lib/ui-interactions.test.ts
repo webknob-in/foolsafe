@@ -208,12 +208,6 @@ describe('Onboarding Step 2 API key setup', () => {
           summary: 'ok',
         },
         apiKeysConfigured: {},
-        githubStats: {
-          stars: 1229,
-          downloads: 10626,
-          forks: 289,
-          repoUrl: 'https://github.com/TechyCSR/OpenCluely',
-        },
         onSaveKey,
         onOpenUrl,
         onFinish: vi.fn(),
@@ -224,8 +218,6 @@ describe('Onboarding Step 2 API key setup', () => {
     expect(target.textContent).toContain('@OpenCluely V2');
     expect(target.querySelector('.opaque-mode')).not.toBeNull();
     expect(target.textContent).toContain('Initializing Invisible Copilot');
-    expect(target.textContent).toContain('1,229 stars');
-    expect(target.textContent).toContain('10,626 downloads');
     const skipBtn = Array.from(target.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Skip')
     ) as HTMLButtonElement;
@@ -235,12 +227,6 @@ describe('Onboarding Step 2 API key setup', () => {
     expect(target.textContent).toContain('Invisible Audio Input');
     expect(target.textContent).toContain('Stealth Screen & Focus');
     expect(target.textContent).toContain('Snip & Code Auto-Type');
-
-    const repoBadge = target.querySelector('button[title="Open TechyCSR/OpenCluely on GitHub"]') as HTMLButtonElement;
-    expect(repoBadge.textContent).toContain('1,229');
-    expect(repoBadge.textContent).toContain('10,626');
-    repoBadge.click();
-    expect(onOpenUrl).toHaveBeenCalledWith('https://github.com/TechyCSR/OpenCluely');
 
     const continueBtn = Array.from(target.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Continue')
@@ -420,7 +406,7 @@ describe('AnswerDeck auto-type Play/Pause/End & Pill settings click', () => {
 });
 
 describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper controls', () => {
-  it('renders single-session multi-source turns, loading state, voice button, New Session, and @TechyCSR link', () => {
+  it('renders single-session multi-source turns, loading state, voice button, New Session, and no author links', () => {
     const target = document.createElement('div');
     document.body.appendChild(target);
 
@@ -489,8 +475,7 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     expect(target.textContent).toContain('def two_sum');
     expect(target.querySelector('.prose-hud')?.textContent).not.toContain('def two_sum');
     expect(target.textContent).toContain('2/2 · Chat 2');
-    expect(target.textContent).toContain('@TechyCSR');
-    expect(target.textContent).toContain('@OpenCluely');
+    expect(target.textContent).not.toContain('@TechyCSR');
 
     const prevChatBtn = target.querySelector('button[title="Previous saved chat"]') as HTMLButtonElement;
     prevChatBtn.click();
@@ -534,18 +519,6 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     deleteChatBtn.click();
     expect(onDeleteSession).toHaveBeenCalledWith('c2');
 
-    const authorBtn = Array.from(target.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('@TechyCSR')
-    ) as HTMLButtonElement;
-    authorBtn.click();
-    expect(onOpenUrl).toHaveBeenCalledWith('https://techycsr.dev');
-
-    const xBtn = Array.from(target.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('@OpenCluely')
-    ) as HTMLButtonElement;
-    xBtn.click();
-    expect(onOpenUrl).toHaveBeenCalledWith('https://x.com/OpenCluely');
-
     unmount(instance);
     target.remove();
   });
@@ -582,12 +555,6 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
           error: null,
         },
         profile: { resumeSummary: '', targetRole: '', jobDescription: '' },
-        githubStats: {
-          stars: 1229,
-          downloads: 10626,
-          forks: 289,
-          repoUrl: 'https://github.com/TechyCSR/OpenCluely',
-        },
         logs: [
           { id: 1, timestampMs: 1700000000000, level: 'ERROR', source: 'ai::router', message: 'test err' },
         ],
@@ -611,11 +578,6 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     flushSync();
 
     expect(target.querySelector('button[title="Start from the Onboarding setup screen"]')).toBeNull();
-    const starsBtn = target.querySelector('button[title="Star TechyCSR/OpenCluely on GitHub"]') as HTMLButtonElement;
-    expect(starsBtn.textContent).toContain('1,229');
-    starsBtn.click();
-    expect(onOpenUrl).toHaveBeenCalledWith('https://github.com/TechyCSR/OpenCluely');
-
     const resetBtn = target.querySelector('button[title="Reset all settings to default values"]') as HTMLButtonElement;
     resetBtn.click();
     flushSync();
@@ -653,7 +615,7 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     expect(onRefreshLogs).toHaveBeenCalledTimes(1);
     expect(target.textContent).toContain('Quick Start (0 to 10 Workflow)');
     expect(target.textContent).toContain('test err');
-    expect(target.textContent).toContain('@TechyCSR');
+    expect(target.textContent).not.toContain('@TechyCSR');
     expect(target.textContent).toContain('@OpenCluely');
 
     const onboardingBtn = Array.from(target.querySelectorAll('button')).find((b) =>
@@ -668,20 +630,7 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     aboutTab.click();
     flushSync();
     expect(target.textContent).toContain('@OpenCluely V2');
-    expect(target.textContent).toContain('Author & Maintainer');
-    expect(target.textContent).toContain('Website · techycsr.dev');
-    const websiteBtn = Array.from(target.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Website · techycsr.dev')
-    ) as HTMLButtonElement;
-    websiteBtn.click();
-    expect(onOpenUrl).toHaveBeenCalledWith('https://techycsr.dev');
-
-    const xBtn = Array.from(target.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('@OpenCluely')
-    ) as HTMLButtonElement;
-    xBtn.click();
-    expect(onOpenUrl).toHaveBeenCalledWith('https://x.com/OpenCluely');
-
+    expect(target.textContent).not.toContain('TechyCSR');
     unmount(instance);
     target.remove();
   });

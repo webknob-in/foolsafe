@@ -6,8 +6,6 @@
     Check,
     CheckCircle2,
     Cpu,
-    Download,
-    ExternalLink,
     EyeOff,
     GripHorizontal,
     Keyboard,
@@ -15,17 +13,15 @@
     Mic,
     Shield,
     Sparkles,
-    Star,
   } from 'lucide-svelte';
   import { handleDragRegionMouseDown } from '../lib/drag';
   import { clonePlain } from '../lib/clone';
-  import type { AppSettings, GitHubRepoStats, LlmProviderId, StealthStatus } from '../lib/types';
+  import type { AppSettings, LlmProviderId, StealthStatus } from '../lib/types';
 
   interface Props {
     settings: AppSettings;
     stealth: StealthStatus;
     apiKeysConfigured?: Record<string, boolean>;
-    githubStats?: GitHubRepoStats | null;
     resetTick?: number;
     skipLoader?: boolean;
     onSaveKey?: (provider: string, key: string) => void;
@@ -38,12 +34,10 @@
     settings,
     stealth,
     apiKeysConfigured = {},
-    githubStats = null,
     resetTick = 0,
     skipLoader = false,
     onSaveKey,
     onVerifyKey,
-    onOpenUrl,
     onFinish,
   }: Props = $props();
 
@@ -249,42 +243,8 @@
             </div>
           </div>
 
-          {#if githubStats}
-            <button
-              type="button"
-              onclick={() => onOpenUrl?.(githubStats.repoUrl)}
-              class="inline-flex items-center gap-3 rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] px-3 py-1 text-[10px] font-mono text-slate-300 transition-colors cursor-pointer"
-            >
-              <span class="inline-flex items-center gap-1 text-amber-300">
-                <Star class="w-3 h-3 fill-amber-300" />
-                {githubStats.stars.toLocaleString()} stars
-              </span>
-              <span class="text-slate-600">·</span>
-              <span class="inline-flex items-center gap-1 text-emerald-300">
-                <Download class="w-3 h-3" />
-                {githubStats.downloads.toLocaleString()} downloads
-              </span>
-            </button>
-          {/if}
         </div>
 
-        <div class="flex items-center justify-center gap-4 text-[10px] text-slate-500">
-          <button
-            type="button"
-            onclick={() => onOpenUrl?.('https://techycsr.dev')}
-            class="hover:text-emerald-300 transition-colors cursor-pointer"
-          >
-            @TechyCSR
-          </button>
-          <span>·</span>
-          <button
-            type="button"
-            onclick={() => onOpenUrl?.('https://x.com/OpenCluely')}
-            class="hover:text-emerald-300 transition-colors cursor-pointer"
-          >
-            X @OpenCluely
-          </button>
-        </div>
       </div>
     {:else}
       <!-- Designer Onboarding Steps -->
@@ -340,25 +300,6 @@
                     <span>Invisible on Screen Share</span>
                   </div>
 
-                  <button
-                    type="button"
-                    onclick={() => onOpenUrl?.(githubStats?.repoUrl ?? 'https://github.com/TechyCSR/OpenCluely')}
-                    class="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/35 hover:bg-black/55 px-2.5 py-0.5 text-[10px] font-mono transition-colors cursor-pointer"
-                    title="Open TechyCSR/OpenCluely on GitHub"
-                  >
-                    <span class="inline-flex items-center gap-1 text-amber-300">
-                      <Star class="w-3 h-3 fill-amber-300" />
-                      {githubStats ? githubStats.stars.toLocaleString() : 'GitHub'}
-                    </span>
-                    {#if githubStats}
-                      <span class="text-slate-600">·</span>
-                      <span class="inline-flex items-center gap-1 text-emerald-300">
-                        <Download class="w-3 h-3" />
-                        {githubStats.downloads.toLocaleString()}
-                      </span>
-                    {/if}
-                    <ExternalLink class="w-2.5 h-2.5 text-slate-400" />
-                  </button>
                 </div>
 
                 <h1 class="text-lg font-semibold text-white">Undetectable AI Copilot Built for Live Screens</h1>
@@ -580,20 +521,6 @@
               class="rounded-lg px-2.5 py-1.5 text-xs text-slate-400 hover:text-white disabled:opacity-0 cursor-pointer"
             >
               Back
-            </button>
-            <button
-              type="button"
-              onclick={() => onOpenUrl?.('https://techycsr.dev')}
-              class="text-[10px] text-slate-500 hover:text-emerald-300 transition-colors cursor-pointer"
-            >
-              @TechyCSR
-            </button>
-            <button
-              type="button"
-              onclick={() => onOpenUrl?.('https://x.com/OpenCluely')}
-              class="text-[10px] text-slate-500 hover:text-emerald-300 transition-colors cursor-pointer"
-            >
-              X @OpenCluely
             </button>
           </div>
 

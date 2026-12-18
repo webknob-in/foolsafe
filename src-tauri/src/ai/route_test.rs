@@ -48,7 +48,8 @@ pub async fn test_route(
         system_prompt: TEST_SYSTEM_PROMPT.to_string(),
         history: Vec::new(),
         user_prompt: TEST_PROMPT.to_string(),
-        image_jpeg: None,
+        image_base64: None,
+        max_output_tokens: crate::config::settings::DEFAULT_MAX_OUTPUT_TOKENS,
     };
     let started = Instant::now();
     let mut sanitizer = StreamSanitizer::default();
@@ -148,6 +149,7 @@ mod tests {
             enabled: true,
             model: "my-model".to_string(),
             base_url: Some("https://api.example.com/v1".to_string()),
+            vision_model: None,
         };
         assert_eq!(tested_endpoint(&placeholder_route), None);
     }

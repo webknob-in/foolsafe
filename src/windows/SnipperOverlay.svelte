@@ -122,21 +122,30 @@
     e.preventDefault();
     cancelOverlay();
   }}
-  class="fixed inset-0 bg-black/35 cursor-crosshair select-none touch-none"
+  class="fixed inset-0 font-ui cursor-crosshair select-none touch-none {dragging && selection.width > 4 && selection.height > 4
+    ? ''
+    : 'bg-black/40'}"
 >
-  <div class="fixed top-4 left-1/2 -translate-x-1/2 rounded-full border border-white/15 bg-[#0b0d12]/90 px-4 py-1.5 text-[11px] font-mono text-slate-200 pointer-events-none shadow-lg">
-    Drag across region to capture & solve · Esc or Right-Click to cancel
+  <div
+    class="fixed top-4 left-1/2 -translate-x-1/2 inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-outline-variant bg-surface/95 pl-3 pr-2 py-1.5 text-label-md text-on-surface pointer-events-none"
+  >
+    <span>Drag across region to capture & solve</span>
+    <span class="h-3.5 w-px bg-outline-variant" aria-hidden="true"></span>
+    <span class="inline-flex items-center gap-1 text-on-surface-variant">
+      <kbd class="rounded-chip border border-outline-variant bg-surface-container-high px-1.5 py-px font-code text-mono-xs text-on-surface">Esc</kbd>
+      <span>or right-click to cancel</span>
+    </span>
   </div>
 
   {#if dragging && selection.width > 4 && selection.height > 4}
     <div
-      class="fixed border-2 border-emerald-400 bg-emerald-400/10 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)] pointer-events-none"
+      class="fixed rounded-[2px] border-[1.5px] border-on-surface shadow-[0_0_0_9999px_rgba(0,0,0,0.5)] pointer-events-none"
       style="left:{selection.x}px; top:{selection.y}px; width:{selection.width}px; height:{selection.height}px;"
     >
       <span
-        class="absolute left-0 rounded bg-[#0b0d12]/90 px-1.5 py-0.5 text-[10px] font-mono text-emerald-300 {badgeNearBottom
-          ? '-top-6'
-          : '-bottom-6'}"
+        class="absolute left-0 rounded-chip border border-outline-variant bg-surface/95 px-1.5 py-0.5 font-code text-mono-xs tabular-nums whitespace-nowrap text-on-surface {badgeNearBottom
+          ? '-top-7'
+          : '-bottom-7'}"
       >
         {Math.round(selection.width)} × {Math.round(selection.height)}
       </span>

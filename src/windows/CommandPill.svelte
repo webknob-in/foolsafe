@@ -8,7 +8,6 @@
     GripVertical,
     Info,
     MessageSquare,
-    Mic,
     MicOff,
     MousePointerClick,
     Settings,
@@ -96,7 +95,7 @@
   const surfaceStyle = $derived(
     settings.stealth.opaqueMode
       ? ''
-      : `background: rgba(11, 13, 18, ${Math.max(0.35, Math.min(0.98, settings.stealth.opacity)).toFixed(2)});`
+      : `background: rgba(19, 19, 19, ${Math.max(0.35, Math.min(0.98, settings.stealth.opacity)).toFixed(2)});`
   );
 
   function notifyPopover(open: boolean) {
@@ -150,7 +149,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-  class="w-full h-full flex flex-col items-stretch p-1"
+  class="w-full h-full flex flex-col items-stretch p-1 font-ui"
   onmouseenter={cancelLeaveCollapse}
   onmouseleave={scheduleLeaveCollapse}
   onpointerdown={(e) => {
@@ -163,26 +162,28 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     onmousedown={handleDragRegionMouseDown}
-    class="hud-surface h-[40px] w-full rounded-xl px-2 flex items-center justify-between gap-1 text-slate-200 select-none cursor-grab active:cursor-grabbing transition-shadow {settings.stealth.opaqueMode ? 'opaque-mode' : ''} {fileDragActive ? 'ring-1 ring-emerald-400/70' : ''}"
+    class="ob-surface h-[40px] w-full rounded-window pl-1 pr-1 flex items-center justify-between gap-0.5 text-on-surface select-none cursor-grab active:cursor-grabbing {settings.stealth.opaqueMode ? 'opaque-mode' : ''} {fileDragActive ? 'ring-1 ring-secondary/70' : ''}"
     style={surfaceStyle}
   >
-    <!-- Drag Grip + Stealth LED -->
+    <!-- Drag grip + stealth status dot -->
     <div
-      class="flex items-center gap-1.5 pl-1 pr-1.5 py-1 cursor-grab active:cursor-grabbing shrink-0"
+      class="flex items-center gap-1 pl-0.5 pr-1 py-1 cursor-grab active:cursor-grabbing shrink-0"
       title={dropFeedback ?? stealth.summary}
     >
-      <GripVertical class="w-3.5 h-3.5 text-slate-500 pointer-events-none" />
+      <GripVertical class="w-3.5 h-3.5 text-on-surface-variant/60 pointer-events-none" />
       <span
         class="h-2 w-2 rounded-full pointer-events-none transition-colors {settings.stealth.clickThrough
-          ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]'
+          ? 'bg-caution'
           : stealth.captureExcluded
-            ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]'
-            : 'bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.75)]'}"
+            ? 'bg-secondary'
+            : 'bg-error'}"
       ></span>
     </div>
 
-    <!-- Capture Actions -->
-    <div class="flex items-center gap-0.5 shrink-0">
+    <!-- Capture: Snap | Snip -->
+    <div
+      class="inline-flex h-7 items-center rounded-full border border-outline-variant bg-surface-container-low divide-x divide-outline-variant overflow-hidden shrink-0"
+    >
       <button
         type="button"
         aria-disabled={Boolean(aiBlockedReason)}
@@ -190,12 +191,12 @@
           collapseAllMenus();
           onSnap();
         }}
-        class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors {aiBlockedReason
-          ? 'opacity-50 text-rose-300/90 hover:bg-rose-500/15 cursor-not-allowed'
-          : 'hover:bg-white/10 text-slate-100 cursor-pointer'}"
+        class="inline-flex h-full items-center gap-1.5 pl-2 pr-1.5 text-label-md transition-colors duration-[120ms] ease-state {aiBlockedReason
+          ? 'opacity-60 text-error cursor-not-allowed hover:bg-error-container'
+          : 'text-on-surface hover:bg-surface-container-high cursor-pointer'}"
         title={aiBlockedReason ?? 'Snap screen & solve (Ctrl+Shift+S)'}
       >
-        <Camera class="w-3.5 h-3.5 {aiBlockedReason ? 'text-rose-400' : 'text-emerald-300'}" />
+        <Camera class="w-3.5 h-3.5 {aiBlockedReason ? 'text-error' : 'text-on-surface-variant'}" />
         <span>Snap</span>
       </button>
 
@@ -206,43 +207,44 @@
           collapseAllMenus();
           onSnip();
         }}
-        class="inline-flex items-center justify-center rounded-lg p-1.5 transition-colors {aiBlockedReason
-          ? 'opacity-50 text-rose-300/90 hover:bg-rose-500/15 cursor-not-allowed'
-          : 'hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer'}"
+        class="inline-flex h-full items-center justify-center pl-1.5 pr-2 transition-colors duration-[120ms] ease-state {aiBlockedReason
+          ? 'opacity-60 text-error cursor-not-allowed hover:bg-error-container'
+          : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface cursor-pointer'}"
         title={aiBlockedReason ?? 'Select region snip (Ctrl+Shift+A)'}
       >
         <Crop class="w-3.5 h-3.5" />
       </button>
     </div>
 
-    <div class="h-4 w-px bg-white/10 shrink-0"></div>
+    <span class="h-4 w-px bg-outline-variant shrink-0" aria-hidden="true"></span>
 
-    <!-- Audio Control + Source Pill -->
-    <div class="flex items-center gap-0.5 shrink-0">
+    <!-- Listening + audio source -->
+    <div class="flex items-center gap-1 shrink-0">
       <button
         type="button"
         aria-disabled={Boolean(!listening && voiceBlockedReason)}
+        aria-pressed={listening}
         onclick={() => {
           collapseAllMenus();
           onToggleMic();
         }}
-        class="relative inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors {listening
-          ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/30 cursor-pointer'
+        class="relative inline-flex h-7 items-center gap-1.5 rounded-ctl border px-2 text-label-md transition-colors duration-[120ms] ease-state {listening
+          ? 'border-secondary/40 bg-secondary-container/50 text-on-secondary-container cursor-pointer'
           : voiceBlockedReason
-            ? 'opacity-55 bg-rose-500/10 text-rose-300 border border-rose-400/25 hover:bg-rose-500/20 cursor-not-allowed'
-            : 'hover:bg-white/10 text-slate-300 cursor-pointer'}"
+            ? 'opacity-70 border-error/30 bg-error-container text-error cursor-not-allowed'
+            : 'border-transparent text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface cursor-pointer'}"
         title={!listening && voiceBlockedReason
           ? voiceBlockedReason
           : 'Toggle real-time speech listening (Alt+R)'}
       >
         {#if listening}
-          <Mic class="w-3.5 h-3.5 text-cyan-300 led-pulse" />
-          <span class="text-[10px] font-mono">LIVE</span>
+          <span class="h-1.5 w-1.5 rounded-full bg-secondary led-pulse"></span>
+          <span class="font-code text-mono-xs">LIVE</span>
         {:else if voiceBlockedReason}
-          <MicOff class="w-3.5 h-3.5 text-rose-300" />
-          <span class="h-1.5 w-1.5 rounded-full bg-rose-400"></span>
+          <MicOff class="w-3.5 h-3.5" />
+          <span class="h-1.5 w-1.5 rounded-full bg-error"></span>
         {:else}
-          <MicOff class="w-3.5 h-3.5 text-slate-400" />
+          <MicOff class="w-3.5 h-3.5" />
         {/if}
       </button>
 
@@ -252,7 +254,7 @@
           collapseAllMenus();
           nextAudioMode();
         }}
-        class="rounded px-1.5 py-0.5 text-[10px] font-mono uppercase tracking-wider text-slate-400 hover:text-slate-100 hover:bg-white/10 transition-colors cursor-pointer"
+        class="inline-flex h-6 items-center rounded-chip border border-outline-variant bg-surface-container px-1.5 font-code text-mono-xs uppercase text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-[120ms] ease-state cursor-pointer"
         title="Audio channel mode: Dual / Loopback / Mic"
       >
         {settings.audioSourceMode === 'dual'
@@ -263,11 +265,12 @@
       </button>
     </div>
 
-    <div class="h-4 w-px bg-white/10 shrink-0"></div>
+    <span class="h-4 w-px bg-outline-variant shrink-0" aria-hidden="true"></span>
 
-    <!-- In-DOM Skill & Language Selectors (zero native <select> capture leaks) -->
+    <!-- In-DOM skill and language menus (a native <select> popup would show in screen capture) -->
     <div class="flex items-center gap-0.5">
       <DropdownMenu
+        variant="obsidian"
         value={settings.activeSkill}
         maxHeightClass="max-h-[172px]"
         collapseSignal={effectiveCollapseSignal}
@@ -283,6 +286,7 @@
 
       {#if activeSkillMeta.requiresCodeLanguage !== false}
         <DropdownMenu
+          variant="obsidian"
           value={settings.codingLanguage}
           align="right"
           maxHeightClass="max-h-[172px]"
@@ -298,19 +302,20 @@
       {/if}
     </div>
 
-    <div class="h-4 w-px bg-white/10 shrink-0"></div>
+    <span class="h-4 w-px bg-outline-variant shrink-0" aria-hidden="true"></span>
 
-    <!-- Right Controls -->
+    <!-- Window controls -->
     <div class="flex items-center gap-0.5 shrink-0">
       <button
         type="button"
+        aria-pressed={answerOpen}
         onclick={() => {
           collapseAllMenus();
           onToggleAnswer();
         }}
-        class="rounded-lg p-1.5 transition-colors cursor-pointer {answerOpen
-          ? 'bg-white/15 text-white'
-          : 'text-slate-300 hover:bg-white/10 hover:text-white'}"
+        class="inline-flex h-7 w-7 items-center justify-center rounded-ctl transition-colors duration-[120ms] ease-state cursor-pointer {answerOpen
+          ? 'bg-surface-container-high text-on-surface'
+          : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'}"
         title="Open Answer & Chat window (Ctrl+Shift+C)"
       >
         <MessageSquare class="w-3.5 h-3.5" />
@@ -323,11 +328,11 @@
             collapseAllMenus();
             onOpenUpdateSettings();
           }}
-          class="relative rounded-lg p-1.5 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 border border-emerald-400/30 transition-colors cursor-pointer"
+          class="relative inline-flex h-7 w-7 items-center justify-center rounded-ctl border border-secondary/30 bg-secondary-container/30 text-secondary hover:bg-secondary-container/50 transition-colors duration-[120ms] ease-state cursor-pointer"
           title={updateTooltip}
         >
           <Info class="w-3.5 h-3.5" />
-          <span class="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-emerald-400 led-pulse"></span>
+          <span class="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-secondary led-pulse"></span>
         </button>
       {/if}
 
@@ -337,27 +342,28 @@
           collapseAllMenus();
           onOpenSettings();
         }}
-        class="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+        class="inline-flex h-7 w-7 items-center justify-center rounded-ctl text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors duration-[120ms] ease-state cursor-pointer"
         title="Settings & API Keys (Ctrl+,)"
       >
         {#if stealth.captureExcluded}
           <Settings class="w-3.5 h-3.5" />
         {:else}
-          <Shield class="w-3.5 h-3.5 text-rose-400" />
+          <Shield class="w-3.5 h-3.5 text-error" />
         {/if}
       </button>
 
-      <div class="h-3.5 w-px bg-white/10 mx-0.5 shrink-0"></div>
+      <span class="h-3.5 w-px bg-outline-variant mx-0.5 shrink-0" aria-hidden="true"></span>
 
       <button
         type="button"
+        aria-pressed={settings.stealth.clickThrough}
         onclick={() => {
           collapseAllMenus();
           onToggleClickThrough();
         }}
-        class="rounded-lg p-1.5 transition-colors cursor-pointer {settings.stealth.clickThrough
-          ? 'bg-amber-500/20 text-amber-300'
-          : 'text-slate-300 hover:bg-white/10 hover:text-white'}"
+        class="inline-flex h-7 w-7 items-center justify-center rounded-ctl transition-colors duration-[120ms] ease-state cursor-pointer {settings.stealth.clickThrough
+          ? 'bg-caution/15 text-caution'
+          : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'}"
         title="Click through overlay: clicks pass through Toolbar & Answer Box (Alt+A)"
       >
         <MousePointerClick class="w-3.5 h-3.5" />
@@ -369,7 +375,7 @@
           collapseAllMenus();
           onHideAll();
         }}
-        class="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-slate-100 transition-colors cursor-pointer"
+        class="inline-flex h-7 w-7 items-center justify-center rounded-ctl text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors duration-[120ms] ease-state cursor-pointer"
         title="Hide OpenCluely (Ctrl+Shift+V · Panic clear Ctrl+Alt+Q)"
       >
         <EyeOff class="w-3.5 h-3.5" />
@@ -379,9 +385,9 @@
   {#if dropFeedback && !skillMenuOpen && !langMenuOpen}
     <div
       role="alert"
-      class="mx-auto mt-1 max-w-[548px] flex items-center gap-1.5 rounded-lg border border-rose-400/35 bg-[#0b0d12]/95 px-2.5 py-1 text-[10px] text-rose-200 shadow-lg"
+      class="mx-auto mt-1 max-w-[548px] flex items-center gap-1.5 rounded-ctl border border-error/35 bg-error-container px-2.5 py-1 text-label-md text-error"
     >
-      <AlertCircle class="w-3 h-3 text-rose-300 shrink-0" />
+      <AlertCircle class="w-3.5 h-3.5 shrink-0" />
       <span class="truncate" title={dropFeedback}>{dropFeedback}</span>
       {#if errorNeedsSettingsAction(dropFeedback)}
         <button
@@ -390,7 +396,7 @@
             onDismissFeedback();
             onOpenSettings();
           }}
-          class="shrink-0 rounded bg-white/15 hover:bg-white/25 px-1.5 py-0.5 text-[9px] font-medium text-white cursor-pointer"
+          class="shrink-0 rounded-chip border border-outline-variant bg-surface-container-high px-1.5 py-0.5 text-[11px] font-medium text-on-surface hover:bg-surface-bright cursor-pointer"
         >
           Set in Settings
         </button>
@@ -398,7 +404,7 @@
       <button
         type="button"
         onclick={onDismissFeedback}
-        class="shrink-0 rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-white cursor-pointer"
+        class="shrink-0 rounded-chip p-0.5 text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface cursor-pointer"
         title="Dismiss error"
       >
         <X class="w-3 h-3" />

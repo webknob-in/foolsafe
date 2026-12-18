@@ -1,6 +1,4 @@
 use crate::config::settings::LlmProviderId;
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use eventsource_stream::Eventsource;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -18,7 +16,49 @@ pub struct InferenceRequest {
     pub system_prompt: String,
     pub history: Vec<ChatMessage>,
     pub user_prompt: String,
-    pub image_jpeg: Option<Vec<u8>>,
+    /// The screenshot as base64 JPEG, encoded once for all routes the request may try.
+    pub image_base64: Option<String>,
+    /// Cap on answer tokens for OpenAI-compatible routes.
+    pub max_output_tokens: u32,
+}
+
+/// Reasoning options for OpenAI-compatible routes. gpt-oss reasons at `medium` by default and
+/// qwen3 may reason too; both delay the first answer token, so ask for the least reasoning each
+/// provider accepts. Models that are not reasoning models get no extra fields.
+fn reasoning_options(provider: LlmProviderId, model: &str) -> Vec<(&'static str, Value)> {
+    let model = model.to_ascii_lowercase();
+    let gpt_oss = model.contains("gpt-oss");
+    match provider {
+        LlmProviderId::Groq if gpt_oss => vec![
+            ("reasoning_effort", json!("low")),
+            ("include_reasoning", json!(false)),
+        ],
+        LlmProviderId::Groq if model.contains("qwen3") => {
+            vec![("reasoning_effort", json!("none"))]
+        }
+        LlmProviderId::Openrouter if gpt_oss => {
+            vec![("reasoning", json!({ "effort": "low", "exclude": true }))]
+        }
+        LlmProviderId::Ollama | LlmProviderId::Custom if gpt_oss => {
+            vec![("reasoning_effort", json!("low"))]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Gemini `thinkingConfig` that turns thinking off or down. Gemini 2.5 Flash and Flash-Lite
+/// take `thinkingBudget: 0`. Gemini 3 takes `thinkingLevel` (and rejects a zero budget), while
+/// 2.5 models reject `thinkingLevel`. 2.5 Pro cannot turn thinking off, so it is left alone.
+fn gemini_thinking_config(model: &str) -> Option<Value> {
+    let model = model.to_ascii_lowercase();
+    let model = model.strip_prefix("models/").unwrap_or(&model);
+    if model.starts_with("gemini-2.5-flash") {
+        Some(json!({ "thinkingBudget": 0 }))
+    } else if model.starts_with("gemini-3") {
+        Some(json!({ "thinkingLevel": "low" }))
+    } else {
+        None
+    }
 }
 
 /// The default Custom route URL. It is a placeholder and must never receive prompts.
@@ -190,20 +230,24 @@ where
                 }));
             }
             let mut user_parts = vec![json!({ "text": req.user_prompt })];
-            if let Some(jpeg) = &req.image_jpeg {
+            if let Some(b64) = &req.image_base64 {
                 user_parts.push(json!({
                     "inline_data": {
                         "mime_type": "image/jpeg",
-                        "data": BASE64.encode(jpeg),
+                        "data": b64,
                     }
                 }));
             }
             contents.push(json!({ "role": "user", "parts": user_parts }));
 
+            let mut generation_config = json!({ "temperature": 0.25 });
+            if let Some(thinking) = gemini_thinking_config(model) {
+                generation_config["thinkingConfig"] = thinking;
+            }
             let payload = json!({
                 "system_instruction": { "parts": [{ "text": req.system_prompt }] },
                 "contents": contents,
-                "generationConfig": { "temperature": 0.25 }
+                "generationConfig": generation_config
             });
 
             client
@@ -223,9 +267,9 @@ where
                     "content": msg.text
                 }));
             }
-            let user_content = if let Some(jpeg) = &req.image_jpeg {
+            let user_content = if let Some(b64) = &req.image_base64 {
                 json!([
-                    { "type": "image", "source": { "type": "base64", "media_type": "image/jpeg", "data": BASE64.encode(jpeg) } },
+                    { "type": "image", "source": { "type": "base64", "media_type": "image/jpeg", "data": b64 } },
                     { "type": "text", "text": req.user_prompt }
                 ])
             } else {
@@ -259,22 +303,32 @@ where
             for msg in &req.history {
                 messages.push(json!({ "role": msg.role, "content": msg.text }));
             }
-            let user_content = if let Some(jpeg) = &req.image_jpeg {
+            let user_content = if let Some(b64) = &req.image_base64 {
                 json!([
                     { "type": "text", "text": req.user_prompt },
-                    { "type": "image_url", "image_url": { "url": format!("data:image/jpeg;base64,{}", BASE64.encode(jpeg)) } }
+                    { "type": "image_url", "image_url": { "url": format!("data:image/jpeg;base64,{b64}") } }
                 ])
             } else {
                 json!(req.user_prompt)
             };
             messages.push(json!({ "role": "user", "content": user_content }));
 
-            let payload = json!({
+            let mut payload = json!({
                 "model": model,
                 "stream": true,
                 "temperature": 0.25,
                 "messages": messages
             });
+            // Hosted APIs name the cap `max_completion_tokens`; local and self-hosted
+            // OpenAI-compatible servers reliably read only `max_tokens`.
+            let max_tokens_field = match provider {
+                LlmProviderId::Ollama | LlmProviderId::Custom => "max_tokens",
+                _ => "max_completion_tokens",
+            };
+            payload[max_tokens_field] = json!(req.max_output_tokens);
+            for (field, value) in reasoning_options(provider, model) {
+                payload[field] = value;
+            }
 
             let mut builder = client.post(url).json(&payload);
             if let Some(key) = api_key.filter(|k| !k.is_empty()) {
@@ -282,12 +336,6 @@ where
             } else if provider != LlmProviderId::Ollama && provider != LlmProviderId::Custom {
                 return Err(format!("Missing API key for `{provider:?}`"));
             }
-            if provider == LlmProviderId::Openrouter {
-                builder = builder
-                    .header("HTTP-Referer", "https://github.com/TechyCSR/OpenCluely")
-                    .header("X-Title", "OpenCluely");
-            }
-
             builder
                 .send()
                 .await
@@ -716,7 +764,8 @@ mod tests {
             system_prompt: "You are helpful.".into(),
             history: Vec::new(),
             user_prompt: "Explain sharding".into(),
-            image_jpeg: None,
+            image_base64: None,
+            max_output_tokens: 4096,
         }
     }
 

@@ -1,7 +1,5 @@
-use crate::platform::traits::{
-    CaptureRect, CapturedFrame, ScreenGrabber, swap_rb_channels_in_place,
-};
-use image::{ImageFormat, RgbaImage, imageops};
+use crate::platform::traits::{CaptureRect, CapturedFrame, PixelOrder, ScreenGrabber};
+use image::{RgbImage, imageops};
 use sha2::{Digest, Sha256};
 use std::io::Cursor;
 use windows::Win32::Foundation::POINT;
@@ -102,10 +100,10 @@ pub fn fit_within(width: u32, height: u32, max_dim: u32) -> (u32, u32) {
 }
 
 /// Computes a fast perceptual digest over sampled image rows to drop identical live-watch frames.
-pub fn frame_fingerprint(rgba: &[u8]) -> [u8; 32] {
+pub fn frame_fingerprint(pixels: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     // Stride across 64-byte offsets for sub-millisecond change detection on 4K buffers.
-    for chunk in rgba.chunks(64).step_by(4) {
+    for chunk in pixels.chunks(64).step_by(4) {
         hasher.update(chunk);
     }
     hasher.finalize().into()
@@ -117,25 +115,40 @@ pub fn encode_frame_jpeg(
     max_dim: u32,
     quality: u8,
 ) -> Result<Vec<u8>, String> {
-    let img = RgbaImage::from_raw(frame.width, frame.height, frame.rgba.clone())
-        .ok_or_else(|| "invalid RGBA frame buffer dimensions".to_string())?;
-
+    let rgb = frame_to_rgb(frame)?;
     let (width, height) = fit_within(frame.width, frame.height, max_dim);
-    let resized = if (width, height) != (frame.width, frame.height) {
-        imageops::resize(&img, width, height, imageops::FilterType::Triangle)
+    let rgb = if (width, height) != (frame.width, frame.height) {
+        imageops::resize(&rgb, width, height, imageops::FilterType::Triangle)
     } else {
-        img
+        rgb
     };
 
-    let rgb = image::DynamicImage::ImageRgba8(resized).into_rgb8();
     let mut out = Cursor::new(Vec::new());
     let mut encoder =
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(50, 95));
     encoder
         .encode_image(&rgb)
         .map_err(|e| format!("failed encoding capture JPEG: {e}"))?;
-    let _ = ImageFormat::Jpeg;
     Ok(out.into_inner())
+}
+
+/// Builds an RGB image straight from the frame's 4-byte pixels in one pass. The JPEG has no
+/// alpha, and resizing three channels is cheaper than four.
+fn frame_to_rgb(frame: &CapturedFrame) -> Result<RgbImage, String> {
+    let expected = frame.width as usize * frame.height as usize * 4;
+    if frame.pixels.len() != expected {
+        return Err("invalid frame buffer dimensions".to_string());
+    }
+    let (r, b) = match frame.order {
+        PixelOrder::Rgba => (0, 2),
+        PixelOrder::Bgra => (2, 0),
+    };
+    let mut rgb = Vec::with_capacity(expected / 4 * 3);
+    for px in frame.pixels.as_chunks::<4>().0 {
+        rgb.extend_from_slice(&[px[r], px[1], px[b]]);
+    }
+    RgbImage::from_raw(frame.width, frame.height, rgb)
+        .ok_or_else(|| "invalid frame buffer dimensions".to_string())
 }
 
 #[derive(Default)]
@@ -215,85 +228,90 @@ impl ScreenGrabber for WindowsScreenGrabber {
         } else {
             full_screen_rect(Self::cursor_monitor_bounds(), desktop)
         };
-        let width = target.width as i32;
-        let height = target.height as i32;
+        capture_physical_rect(target, self.scale_factor)
+    }
+}
 
-        unsafe {
-            let screen_dc = GetDC(None);
-            if screen_dc.is_invalid() {
-                return Err("GetDC(NULL) failed".to_string());
-            }
-            let mem_dc = CreateCompatibleDC(Some(screen_dc));
-            if mem_dc.is_invalid() {
-                let _ = ReleaseDC(None, screen_dc);
-                return Err("CreateCompatibleDC failed".to_string());
-            }
-            let bitmap = CreateCompatibleBitmap(screen_dc, width, height);
-            if bitmap.is_invalid() {
-                let _ = DeleteDC(mem_dc);
-                let _ = ReleaseDC(None, screen_dc);
-                return Err("CreateCompatibleBitmap failed".to_string());
-            }
+/// Grabs a rectangle given in physical desktop pixels. The frame keeps the BGRA order that
+/// `GetDIBits` returns: OCR takes BGRA as is, and the JPEG encoder reads it directly, so no
+/// whole-frame channel swap is needed.
+pub fn capture_physical_rect(
+    target: CaptureRect,
+    scale_factor: f64,
+) -> Result<CapturedFrame, String> {
+    let width = target.width as i32;
+    let height = target.height as i32;
 
-            let old_obj = SelectObject(mem_dc, bitmap.into());
-            let blt_res = BitBlt(
-                mem_dc,
-                0,
-                0,
-                width,
-                height,
-                Some(screen_dc),
-                target.x,
-                target.y,
-                SRCCOPY,
-            );
-
-            let mut pixels = vec![0u8; (width as usize) * (height as usize) * 4];
-            let mut bi = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: width,
-                    biHeight: -height, // Top-down scanlines
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-
-            let scanlines = GetDIBits(
-                mem_dc,
-                bitmap,
-                0,
-                target.height,
-                Some(pixels.as_mut_ptr().cast()),
-                &mut bi,
-                DIB_RGB_COLORS,
-            );
-
-            let _ = SelectObject(mem_dc, old_obj);
-            let _ = DeleteObject(bitmap.into());
+    unsafe {
+        let screen_dc = GetDC(None);
+        if screen_dc.is_invalid() {
+            return Err("GetDC(NULL) failed".to_string());
+        }
+        let mem_dc = CreateCompatibleDC(Some(screen_dc));
+        if mem_dc.is_invalid() {
+            let _ = ReleaseDC(None, screen_dc);
+            return Err("CreateCompatibleDC failed".to_string());
+        }
+        let bitmap = CreateCompatibleBitmap(screen_dc, width, height);
+        if bitmap.is_invalid() {
             let _ = DeleteDC(mem_dc);
             let _ = ReleaseDC(None, screen_dc);
-
-            if blt_res.is_err() || scanlines == 0 {
-                return Err("BitBlt/GetDIBits screen capture failed".to_string());
-            }
-
-            // Convert Win32 BGRA pixels to standard RGBA order with opaque alpha.
-            swap_rb_channels_in_place(&mut pixels);
-            for px in pixels.as_chunks_mut::<4>().0 {
-                px[3] = 255;
-            }
-
-            Ok(CapturedFrame {
-                width: target.width,
-                height: target.height,
-                scale_factor: self.scale_factor,
-                rgba: pixels,
-            })
+            return Err("CreateCompatibleBitmap failed".to_string());
         }
+
+        let old_obj = SelectObject(mem_dc, bitmap.into());
+        let blt_res = BitBlt(
+            mem_dc,
+            0,
+            0,
+            width,
+            height,
+            Some(screen_dc),
+            target.x,
+            target.y,
+            SRCCOPY,
+        );
+
+        let mut pixels = vec![0u8; (width as usize) * (height as usize) * 4];
+        let mut bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height, // Top-down scanlines
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let scanlines = GetDIBits(
+            mem_dc,
+            bitmap,
+            0,
+            target.height,
+            Some(pixels.as_mut_ptr().cast()),
+            &mut bi,
+            DIB_RGB_COLORS,
+        );
+
+        let _ = SelectObject(mem_dc, old_obj);
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(mem_dc);
+        let _ = ReleaseDC(None, screen_dc);
+
+        if blt_res.is_err() || scanlines == 0 {
+            return Err("BitBlt/GetDIBits screen capture failed".to_string());
+        }
+
+        Ok(CapturedFrame {
+            width: target.width,
+            height: target.height,
+            scale_factor,
+            order: PixelOrder::Bgra,
+            pixels,
+        })
     }
 }
 
@@ -439,7 +457,8 @@ mod tests {
                 width,
                 height,
                 scale_factor: 1.0,
-                rgba: vec![128; (width * height * 4) as usize],
+                order: PixelOrder::Bgra,
+                pixels: vec![128; (width * height * 4) as usize],
             };
             let jpeg = encode_frame_jpeg(&frame, 120, 84).expect("encode");
             image::load_from_memory(&jpeg).expect("decode").dimensions()
