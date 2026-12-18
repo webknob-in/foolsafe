@@ -49,7 +49,7 @@ describe('Onboarding keeps the saved settings', () => {
     flushSync();
     click(target, 'Continue');
     click(target, 'Continue');
-    click(target, 'Launch OpenCluely');
+    click(target, 'Launch foolsafe');
 
     const finished = onFinish.mock.calls[0][0] as AppSettings;
     expect(finished.onboardingCompleted).toBe(true);
@@ -69,7 +69,7 @@ describe('Onboarding keeps the saved settings', () => {
     props.settings = savedSettings();
     flushSync();
     click(target, 'Continue');
-    click(target, 'Launch OpenCluely');
+    click(target, 'Launch foolsafe');
 
     const finished = onFinish.mock.calls[0][0] as AppSettings;
     expect(finished.routes.filter((r) => r.enabled).map((r) => r.provider)).toEqual(['ollama']);

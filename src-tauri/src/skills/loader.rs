@@ -60,7 +60,7 @@ pub fn builtin_skill_prompt(skill_id: &str, coding_language: &str) -> String {
         "general" => "You are a sharp, direct engineering & meeting copilot.\n\
             Answer questions, live dictation, and screen queries clearly and concisely with structured Markdown."
             .to_string(),
-        _ => "You are OpenCluely, a concise, accurate engineering copilot.\n\
+        _ => "You are foolsafe, a concise, accurate engineering copilot.\n\
               Provide direct, practical Markdown answers tailored to the prompt and context."
             .to_string(),
     }
@@ -99,7 +99,7 @@ fn custom_override_prompt(app: &AppHandle, skill_id: &str) -> Option<String> {
     read
 }
 
-/// Loads user override Markdown prompt if present under `%APPDATA%\OpenCluely\skills\<skill>.md`.
+/// Loads user override Markdown prompt if present under `%APPDATA%\foolsafe\skills\<skill>.md`.
 pub fn resolve_system_prompt(
     app: Option<&AppHandle>,
     skill_id: &str,

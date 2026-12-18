@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default OpenCluely HUD capabilities across overlay surfaces",
+  "description": "Default foolsafe HUD capabilities across overlay surfaces",
   "windows": ["pill", "answer", "snipper", "settings", "onboarding"],
   "permissions": [
     "core:default",

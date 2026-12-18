@@ -376,7 +376,7 @@
           onHideAll();
         }}
         class="inline-flex h-7 w-7 items-center justify-center rounded-ctl text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors duration-[120ms] ease-state cursor-pointer"
-        title="Hide OpenCluely (Ctrl+Shift+V · Panic clear Ctrl+Alt+Q)"
+        title="Hide foolsafe (Ctrl+Shift+V · Panic clear Ctrl+Alt+Q)"
       >
         <EyeOff class="w-3.5 h-3.5" />
       </button>

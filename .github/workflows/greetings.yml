@@ -18,11 +18,11 @@ jobs:
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
           issue-message: |
-            Thanks for opening your first issue on **OpenCluely**!
-            Please include your OpenCluely version, Windows build, and steps to reproduce (or screenshots/logs if relevant) so we can look into it quickly.
+            Thanks for opening your first issue on **foolsafe**!
+            Please include your foolsafe version, Windows build, and steps to reproduce (or screenshots/logs if relevant) so we can look into it quickly.
             For security issues, please follow [SECURITY.md](SECURITY.md) instead of posting details publicly.
           pr-message: |
-            Thanks for opening your first pull request on **OpenCluely**!
+            Thanks for opening your first pull request on **foolsafe**!
             Quick checklist while we review:
             - Keep each PR focused on **one bug or one feature** (see [CONTRIBUTING.md](CONTRIBUTING.md)).
             - Preserve existing global hotkeys, zero-telemetry guarantees, and screen-share stealth (`WS_EX_NOACTIVATE` / `WDA_EXCLUDEFROMCAPTURE`).

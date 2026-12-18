@@ -1,6 +1,6 @@
 # Security Policy
 
-OpenCluely handles local screen captures, microphone/loopback audio, **Windows Credential Manager** API keys, and signed app updates, so security and user privacy are non-negotiable.
+foolsafe handles local screen captures, microphone/loopback audio, **Windows Credential Manager** API keys, and signed app updates, so security and user privacy are non-negotiable.
 
 ## Supported Versions
 
@@ -16,12 +16,12 @@ OpenCluely handles local screen captures, microphone/loopback audio, **Windows C
 If you find a security bug, such as:
 - HTML/Markdown XSS or UI injection inside the Answer Deck
 - API key leakage in logs, requests, or settings files
-- Auto-updater signature bypass (`Minisign` / `server.opencluely.techycsr.dev`)
+- Auto-updater signature bypass (`Minisign` signature checks on GitHub release updates)
 - Screen-capture / stealth leaks or privilege issues
 
 **Report it privately:**
-1. **Preferred:** Open a private report via GitHub Security Advisories:
-   [Report a Vulnerability](https://github.com/TechyCSR/OpenCluely/security/advisories/new)
-2. **Or email directly:** `csr.info.in@gmail.com` with clear repro steps, affected version, and proof of concept.
+Open a private report via GitHub Security Advisories:
+   [Report a Vulnerability](https://github.com/webknob-in/foolsafe/security/advisories/new)
+Include clear repro steps, the affected version, and a proof of concept.
 
 We'll acknowledge reports within a few days, validate the root cause, ship a patch + release cleanly, and credit you if you want!

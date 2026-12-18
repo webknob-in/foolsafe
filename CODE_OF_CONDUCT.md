@@ -16,4 +16,4 @@ Keep it simple: we're all here to build cool, private, open-source tools and hel
 
 ## Reporting Issues
 
-If someone is crossing the line, reach out privately to the maintainer (**`@TechyCSR`**) at `csr.info.in@gmail.com` or flag the thread so we can handle it quickly.
+If someone is crossing the line, reach out privately to the maintainer (**`@webknob-in`**) through GitHub or flag the thread so we can handle it quickly.

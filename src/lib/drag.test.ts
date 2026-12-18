@@ -28,7 +28,7 @@ describe('isInteractiveDragTarget', () => {
     const header = document.createElement('div');
     const gripSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     const title = document.createElement('span');
-    title.textContent = 'OpenCluely Deck';
+    title.textContent = 'foolsafe Deck';
     header.append(gripSvg, title);
 
     expect(isInteractiveDragTarget(header, header)).toBe(false);

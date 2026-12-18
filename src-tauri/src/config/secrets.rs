@@ -7,7 +7,7 @@ use windows::Win32::Security::Credentials::{
 };
 use windows::core::{HSTRING, PWSTR};
 
-const CREDENTIAL_PREFIX: &str = "OpenCluely:BYOK:";
+const CREDENTIAL_PREFIX: &str = "foolsafe:BYOK:";
 
 /// Keys already read from Credential Manager, by provider (`None`: no key stored). A request
 /// used to read Credential Manager for every route; now it is read once. `store_api_key` and
@@ -44,7 +44,7 @@ pub fn store_api_key(provider: &str, secret: &str) -> Result<(), String> {
 
     let target = HSTRING::from(target_name(provider));
     let mut secret_bytes = trimmed.as_bytes().to_vec();
-    let user = HSTRING::from("opencluely-local-user");
+    let user = HSTRING::from("foolsafe-local-user");
 
     let cred = CREDENTIALW {
         Flags: Default::default(),

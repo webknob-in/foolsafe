@@ -154,7 +154,7 @@ impl UpdaterRuntime {
                 if let Ok(mut slot) = self.pending_update.lock() {
                     *slot = Some(update);
                 }
-                info!(version = %version, "new OpenCluely release available");
+                info!(version = %version, "new foolsafe release available");
                 self.update_and_emit(app, |s| {
                     s.status = "available";
                     s.available_version = Some(version);

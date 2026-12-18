@@ -152,7 +152,7 @@ impl<S: Subscriber> Layer<S> for CaptureLogLayer {
     fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
         let meta = event.metadata();
         let target = meta.target();
-        if !target.starts_with("opencluely") {
+        if !target.starts_with("foolsafe") {
             return;
         }
         let mut visitor = EventFieldVisitor {

@@ -338,7 +338,7 @@
               ? (updateState.error ?? 'Update check failed. Click to retry')
               : updateState?.status === 'up_to_date'
                 ? `On latest version (v${updateState.currentVersion}). Click to check again`
-                : 'Check for the latest OpenCluely version'}
+                : 'Check for the latest foolsafe version'}
           >
             <RefreshCw class="w-3 h-3 {updateState?.status === 'checking' ? 'animate-spin' : ''}" />
             <span>
@@ -984,7 +984,7 @@
                   <Info class="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div class="text-[11px] text-slate-400">Tailors how OpenCluely formats solutions</div>
+              <div class="text-[11px] text-slate-400">Tailors how foolsafe formats solutions</div>
             </div>
             <DropdownMenu
               compact={false}
@@ -1183,7 +1183,7 @@
             </div>
             {#if openInfoKey === 'trimIndent'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                VS Code, LeetCode, and online editors auto-indent after Enter. When ON, OpenCluely clears the editor's guessed indent on each newline and types the snippet's exact spaces so Python dedents and brace languages stay aligned.
+                VS Code, LeetCode, and online editors auto-indent after Enter. When ON, foolsafe clears the editor's guessed indent on each newline and types the snippet's exact spaces so Python dedents and brace languages stay aligned.
               </p>
             {/if}
           </div>
@@ -1301,7 +1301,7 @@
               </div>
               {#if openInfoKey === 'hideShare'}
                 <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                  You see OpenCluely normally on your monitor, while anyone watching your screen share or recording sees only your desktop behind it.
+                  You see foolsafe normally on your monitor, while anyone watching your screen share or recording sees only your desktop behind it.
                 </p>
               {/if}
             </div>
@@ -1388,7 +1388,7 @@
               </div>
               {#if openInfoKey === 'clickThrough'}
                 <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                  Lets you click buttons behind OpenCluely without moving it. Press Alt+A anytime to turn clicks back on. Settings stays clickable.
+                  Lets you click buttons behind foolsafe without moving it. Press Alt+A anytime to turn clicks back on. Settings stays clickable.
                 </p>
               {/if}
             </div>
@@ -1549,7 +1549,7 @@
         </div>
       {:else}
         <div class="space-y-3.5">
-          <!-- @OpenCluely V2 App Card -->
+          <!-- @foolsafe V2 App Card -->
           <div class="rounded-2xl border border-emerald-400/20 bg-gradient-to-br from-emerald-500/12 via-white/[0.02] to-cyan-500/10 p-4 space-y-3">
             <div class="flex items-start justify-between gap-3 flex-wrap">
               <div class="flex items-center gap-3">
@@ -1558,7 +1558,7 @@
                 </div>
                 <div>
                   <div class="flex items-center gap-2">
-                    <h2 class="text-sm font-semibold text-white">@OpenCluely V2</h2>
+                    <h2 class="text-sm font-semibold text-white">@foolsafe V2</h2>
                     <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200">
                       v{updateState?.currentVersion ?? packageVersion}
                     </span>
@@ -1662,7 +1662,7 @@
           <div class="rounded-xl border border-white/10 bg-white/[0.03] p-3.5 space-y-1.5 text-[11px] text-slate-400">
             <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-300">Windows Notes</div>
             <p>
-              <strong class="text-slate-200">Administrator Windows:</strong> Windows blocks standard apps from auto-typing into apps running as Administrator. If blocked, OpenCluely copies your snippet to clipboard automatically so you can press <kbd class="font-mono text-slate-200">Ctrl+V</kbd>.
+              <strong class="text-slate-200">Administrator Windows:</strong> Windows blocks standard apps from auto-typing into apps running as Administrator. If blocked, foolsafe copies your snippet to clipboard automatically so you can press <kbd class="font-mono text-slate-200">Ctrl+V</kbd>.
             </p>
             <p>
               <strong class="text-slate-200">SmartScreen on Direct Downloads:</strong> Unsigned public builds show <em>More info → Run anyway</em> on first install until signed with an Authenticode certificate.
@@ -1674,7 +1674,7 @@
 
     <!-- Footer -->
     <div class="px-4 py-2 border-t border-white/10 bg-black/25 flex items-center justify-between text-[10px] text-slate-500 shrink-0">
-      <span>@OpenCluely V2 · 100% Local & Private</span>
+      <span>@foolsafe V2 · 100% Local & Private</span>
     </div>
   </div>
 </div>

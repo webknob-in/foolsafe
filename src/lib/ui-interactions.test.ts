@@ -215,7 +215,7 @@ describe('Onboarding Step 2 API key setup', () => {
     });
     flushSync();
 
-    expect(target.textContent).toContain('@OpenCluely V2');
+    expect(target.textContent).toContain('@foolsafe V2');
     expect(target.querySelector('.opaque-mode')).not.toBeNull();
     expect(target.textContent).toContain('Initializing Invisible Copilot');
     const skipBtn = Array.from(target.querySelectorAll('button')).find((b) =>
@@ -475,7 +475,7 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     expect(target.textContent).toContain('def two_sum');
     expect(target.querySelector('.prose-hud')?.textContent).not.toContain('def two_sum');
     expect(target.textContent).toContain('2/2 · Chat 2');
-    expect(target.textContent).not.toContain('@TechyCSR');
+    expect(target.querySelector('button[title*="GitHub"]')).toBeNull();
 
     const prevChatBtn = target.querySelector('button[title="Previous saved chat"]') as HTMLButtonElement;
     prevChatBtn.click();
@@ -615,8 +615,8 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     expect(onRefreshLogs).toHaveBeenCalledTimes(1);
     expect(target.textContent).toContain('Quick Start (0 to 10 Workflow)');
     expect(target.textContent).toContain('test err');
-    expect(target.textContent).not.toContain('@TechyCSR');
-    expect(target.textContent).toContain('@OpenCluely');
+    expect(target.textContent).not.toContain('Open Source Creator');
+    expect(target.textContent).toContain('@foolsafe');
 
     const onboardingBtn = Array.from(target.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Start from Onboarding')
@@ -629,8 +629,8 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     ) as HTMLButtonElement;
     aboutTab.click();
     flushSync();
-    expect(target.textContent).toContain('@OpenCluely V2');
-    expect(target.textContent).not.toContain('TechyCSR');
+    expect(target.textContent).toContain('@foolsafe V2');
+    expect(target.textContent).not.toContain('Author & Maintainer');
     unmount(instance);
     target.remove();
   });
@@ -1216,7 +1216,7 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     flushSync();
 
     const headerCheckBtn = target.querySelector(
-      'button[title="Check for the latest OpenCluely version"]'
+      'button[title="Check for the latest foolsafe version"]'
     ) as HTMLButtonElement | null;
     expect(headerCheckBtn).not.toBeNull();
     expect(headerCheckBtn!.textContent).toContain('Check Updates');

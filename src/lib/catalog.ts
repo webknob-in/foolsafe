@@ -146,7 +146,7 @@ export interface ShortcutMeta {
 export const GLOBAL_SHORTCUTS: readonly ShortcutMeta[] = [
   { keys: 'Ctrl+Shift+S', action: 'Snap full screen & solve' },
   { keys: 'Ctrl+Shift+A', action: 'Snip screen area & solve' },
-  { keys: 'Ctrl+Shift+V', action: 'Hide / show OpenCluely' },
+  { keys: 'Ctrl+Shift+V', action: 'Hide / show foolsafe' },
   { keys: 'Alt+A', action: 'Click through overlay toggle' },
   { keys: 'Alt+R', action: 'Start / stop voice listening' },
   { keys: 'Ctrl+Shift+C', action: 'Open Answer & Chat box' },

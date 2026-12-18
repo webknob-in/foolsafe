@@ -67,7 +67,7 @@ describe('renderAssistantMarkdown', () => {
     const res = renderAssistantMarkdown(md);
     expect(res.html).toContain('Before');
     expect(res.html).toContain('After');
-    expect(res.html).not.toContain('OPENCLUELY_MATH_TOKEN_');
+    expect(res.html).not.toContain('FOOLSAFE_MATH_TOKEN_');
     expect(res.html.match(/Before/g)?.length).toBe(1);
   });
 });

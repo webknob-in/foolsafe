@@ -1226,7 +1226,7 @@ mod tests {
 
     #[test]
     fn history_updates_keep_the_auto_watch_baseline() {
-        let runtime = PipelineRuntime::new(std::env::temp_dir().join("opencluely-test-models"));
+        let runtime = PipelineRuntime::new(std::env::temp_dir().join("foolsafe-test-models"));
         let seen = Some([7u8; 32]);
         *runtime.last_watch_hash.lock().unwrap() = seen;
 
@@ -1265,7 +1265,7 @@ mod tests {
     #[test]
     fn read_dropped_text_file_reads_valid_utf8_and_rejects_images() {
         let dir = std::env::temp_dir();
-        let file = dir.join("opencluely_drag_drop_test.txt");
+        let file = dir.join("foolsafe_drag_drop_test.txt");
         std::fs::write(&file, "Senior Rust & TypeScript Engineer").expect("write test fixture");
         let loaded = read_dropped_text_file(&file).expect("read dropped text");
         assert_eq!(loaded, "Senior Rust & TypeScript Engineer");

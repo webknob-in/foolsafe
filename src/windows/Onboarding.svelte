@@ -186,7 +186,7 @@
     ></div>
 
     {#if showLoader}
-      <!-- @OpenCluely Brand Splash Loader -->
+      <!-- @foolsafe Brand Splash Loader -->
       <div class="relative z-10 flex-1 flex flex-col justify-between p-6">
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
@@ -195,7 +195,7 @@
         >
           <div class="inline-flex items-center gap-1.5 text-[11px] font-mono text-slate-400 pointer-events-none">
             <GripHorizontal class="w-3.5 h-3.5 text-slate-500" />
-            <span>@OpenCluely V2</span>
+            <span>@foolsafe V2</span>
           </div>
           <button
             type="button"
@@ -217,7 +217,7 @@
           <div class="space-y-1.5">
             <div class="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-3 py-0.5 text-[11px] font-mono text-emerald-200">
               <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 led-pulse"></span>
-              <span>@OpenCluely V2</span>
+              <span>@foolsafe V2</span>
             </div>
             <h1 class="text-xl font-semibold tracking-tight text-white">
               Initializing Invisible Copilot
@@ -239,7 +239,7 @@
               ></div>
             </div>
             <div class="text-[10px] font-mono text-slate-500">
-              Loading @OpenCluely · {loadProgress}%
+              Loading @foolsafe · {loadProgress}%
             </div>
           </div>
 
@@ -262,7 +262,7 @@
                 <Sparkles class="w-3.5 h-3.5 text-emerald-300" />
               </div>
               <div>
-                <div class="text-xs font-semibold tracking-wide text-white leading-tight">@OpenCluely V2</div>
+                <div class="text-xs font-semibold tracking-wide text-white leading-tight">@foolsafe V2</div>
                 <div class="text-[9px] font-mono text-slate-400 leading-tight">First-Time Setup</div>
               </div>
             </div>
@@ -304,7 +304,7 @@
 
                 <h1 class="text-lg font-semibold text-white">Undetectable AI Copilot Built for Live Screens</h1>
                 <p class="text-xs text-slate-300 leading-relaxed">
-                  Zero accounts, zero telemetry. OpenCluely hides from Zoom, Teams, Meet, Discord & OBS, hears audio invisibly offline, and types clean code without touching your clipboard.
+                  Zero accounts, zero telemetry. foolsafe hides from Zoom, Teams, Meet, Discord & OBS, hears audio invisibly offline, and types clean code without touching your clipboard.
                 </p>
               </div>
 
@@ -538,7 +538,7 @@
               onclick={finish}
               class="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 px-4 py-1.5 text-xs font-semibold text-slate-950 transition-all cursor-pointer shadow-sm shadow-emerald-950/50"
             >
-              Launch OpenCluely <ArrowRight class="w-3.5 h-3.5" />
+              Launch foolsafe <ArrowRight class="w-3.5 h-3.5" />
             </button>
           {/if}
         </div>

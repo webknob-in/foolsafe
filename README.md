@@ -1,95 +1,63 @@
 <div align="center">
 
-# OpenCluely V2
+# foolsafe
 
-**Your invisible, zero-BS, local-first AI desktop copilot.**
+**A private, local-first AI desktop copilot that stays off screen shares.**
 
-Rebuilt from the ground up in **Tauri v2, Rust, and Svelte 5**. It stays tiny (~6 MB), vanishes on Zoom, Google Meet, Microsoft Teams, Discord, and OBS, hears your mic + call audio offline, reads your screen in milliseconds, splits clean code into its own sidebar, types solutions smoothly into editors, and auto-updates cleanly inside the app.
+Built with **Tauri v2, Rust and Svelte 5**. It floats over your apps, stays hidden on Zoom, Google Meet, Microsoft Teams, Discord and OBS, listens to your mic and call audio, reads your screen in milliseconds, and streams answers with code you can auto-type into your editor.
 
 <p>
-  <a href="https://github.com/TechyCSR/OpenCluely/stargazers"><img src="https://img.shields.io/github/stars/TechyCSR/OpenCluely?style=for-the-badge&color=111111&labelColor=000000" alt="GitHub Stars" /></a>
-  <a href="https://github.com/TechyCSR/OpenCluely/releases/latest"><img src="https://img.shields.io/github/v/release/TechyCSR/OpenCluely?style=for-the-badge&label=Latest&color=111111&labelColor=000000" alt="Latest release" /></a>
-  <a href="https://github.com/TechyCSR/OpenCluely/releases"><img src="https://img.shields.io/github/downloads/TechyCSR/OpenCluely/total?style=for-the-badge&color=111111&labelColor=000000" alt="Total Downloads" /></a>
-  <a href="https://github.com/TechyCSR/OpenCluely/network/members"><img src="https://img.shields.io/github/forks/TechyCSR/OpenCluely?style=for-the-badge&color=111111&labelColor=000000" alt="Forks" /></a>
+  <a href="https://github.com/webknob-in/foolsafe/releases/latest"><img src="https://img.shields.io/github/v/release/webknob-in/foolsafe?style=for-the-badge&label=Latest&color=111111&labelColor=000000" alt="Latest release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-111111?style=for-the-badge&labelColor=000000" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-111111?style=for-the-badge&labelColor=000000" alt="Platform Windows x64" />
 </p>
 
-<a href="https://opencluely.techycsr.dev"><b>Website</b></a> &nbsp;|&nbsp;
 <a href="#download"><b>Download</b></a> &nbsp;|&nbsp;
-<a href="#whats-new-in-v2"><b>What's New in V2</b></a> &nbsp;|&nbsp;
 <a href="#keyboard-shortcuts"><b>Shortcuts</b></a> &nbsp;|&nbsp;
 <a href="#build-from-source"><b>Build From Source</b></a> &nbsp;|&nbsp;
-<a href="CONTRIBUTING.md"><b>Contributing</b></a> &nbsp;|&nbsp;
-<a href="https://x.com/OpenCluely"><b>X (OpenCluely)</b></a>
+<a href="#releases-and-updates"><b>Releases & Updates</b></a> &nbsp;|&nbsp;
+<a href="CONTRIBUTING.md"><b>Contributing</b></a>
 
 </div>
 
 ---
 
-## Demo
-
-https://github.com/user-attachments/assets/896a7140-1e85-405d-bfbe-e05c9f3a816b
-
----
-
 ## What It Is
 
-**OpenCluely V2** is a free, private, open-source AI desktop sidekick for coding interviews, live debugging, meetings, and everyday dev work. It floats quietly over your apps while staying invisible on Zoom, Google Meet, Microsoft Teams, Discord, and OBS.
-
-No logins, no subscriptions, no background tracking. Your API keys stay encrypted inside **Windows Credential Manager**, chats stay on your own drive until you wipe them, and prompts go straight from your PC to whichever AI provider you pick (or stay 100% offline with Ollama + Whisper).
+foolsafe is a free, open-source AI sidekick for coding interviews, live debugging, meetings and everyday dev work. It needs no account and sends no telemetry. API keys are stored in **Windows Credential Manager**, chats stay on your own drive until you delete them, and prompts go straight from your PC to the AI provider you pick, or stay fully offline with Ollama and local Whisper.
 
 ---
 
-## What's New in V2
+## Features
 
-Compared to the [v1 Electron edition (`v1` branch)](https://github.com/TechyCSR/OpenCluely/tree/v1), **V2** is a native **Rust + Tauri v2** rebuild:
-
-| Area | OpenCluely v1 ([`v1`](https://github.com/TechyCSR/OpenCluely/tree/v1)) | **OpenCluely V2** |
-| :--- | :--- | :--- |
-| **Desktop Runtime** | Heavy Electron + Chromium bundle | **Tauri v2 + Rust + Svelte 5** (~6 MB installer) |
-| **Screen-Share Stealth** | Basic content protection | **Windows Capture Hiding (`WDA_EXCLUDEFROMCAPTURE`) + Non-Focus Mode (`WS_EX_NOACTIVATE`)** |
-| **Audio & Voice** | Python Whisper CLI / Azure | **Dual Capture (Mic + Speaker Loopback) + Silero VAD v5 + built-in `whisper.cpp`** |
-| **Screen Reading** | Full JPEG upload only | **Cursor-Monitor Snap + Region Snip + Instant Windows OCR + Vision Fallback** |
-| **AI Providers (BYOK)** | Gemini primary | **7 Providers With Auto Failover** (Gemini, Groq, OpenRouter, OpenAI, Claude, Ollama, Custom) |
-| **Code Workflow** | Inline Markdown blocks | **Dedicated Code Sidebar (Comment-Free) + Auto-Type (`Play` / `Pause` / `End`) + Tap-to-Type** |
-| **Chat & Updates** | In-memory single view, manual updates | **Saved Multi-Chat Sessions (`chats.json`) + Signed In-App Auto-Updater (`v2.0.4+`)** |
-| **Setup & Runtime** | Required Node/Python setup | **Self-contained C++ runtime, silent WebView2 check, bundled Inter font** |
-
----
-
-## Core Highlights
-
-- **Invisible on Screen Share & Focus-Safe:** Hides from Zoom, Teams, Meet, Discord, and OBS. Buttons never steal keyboard focus so standard browsers don't fire random *"tab switched"* alerts. Even if you hide the overlay (`Ctrl+Shift+V`) and relaunch the app shortcut, single-instance relaunch brings your HUD right back cleanly.
-- **Offline Dual Audio + Smart Captions:** Listens to your mic and speaker loopback together on Windows. Local Whisper models (`Base`, `Small`, `Large v3 Turbo`) run on CPU with Pause/Resume/Cancel downloads and $0 voice bills, plus automatic trailing-sentence drain when you stop (`Alt+R`).
-- **Gemini Live Real-Time Voice (Optional):** Pick **Gemini Live (Real-Time)** in **Settings -> Audio & Whisper** to stream audio to Google's `gemini-3.5-transcribe-live` model with your existing Gemini key. Captions update while people speak, your mic and the speaker audio each get their own session (so labels stay correct), short pauses join into one question, and sessions renew before Google's 10-minute limit.
-- **Cursor-Monitor Snap, Region Snip & Live Watch:** Hit `Ctrl+Shift+S` to snap the monitor under your cursor (or `Ctrl+Shift+A` to drag a region). Windows OCR reads text in milliseconds before falling back to vision for diagrams. Need hands-free tracking? Toggle **Live Watch** for automatic interval checks.
-- **Clean Code Sidebar, Auto-Type & Tap-to-Type:** Moves code blocks into a right-hand sidebar stripped of comments. Use humanized **Auto-Type** (with live countdown + `Play`, `Pause`, `End`/`Esc`), or flip on **Tap-to-Type** *(Experimental)* to type one character of the solution per key tap at your own pace. Administrator windows blocked by UIPI fall back to auto-clipboard + `Ctrl+V`.
-- **Saved Multi-Chat Sessions (`< >`):** Every Snap, Snip, Voice turn, Dropped File, and follow-up lands in your active chat. Hop between chats with `< >`, start `+ New Chat`, or wipe an active session anytime.
-- **Drag-and-Drop Solving & Profile Context:** Drop screenshots (`.png`, `.jpg`, `.webp`) or code/text files straight onto the pill or Answer Box, or drop a `.txt`/`.md` resume in Preferences to tailor behavioral answers.
-- **Signed In-App Auto-Updater (`v2.0.4+`):** Checks quietly after startup and keeps a **Check Updates** button right in the Settings header and **Preferences -> About**. When a new version drops, a subtle `i` icon lights up on the pill and an **Install** button shows in Settings (verified with Minisign + rollout control at `server.opencluely.techycsr.dev`, with cancellable downloads and zero settings/key loss across updates).
-- **Guide, Logs & Honest UI:** Filterable live logs (`ALL`, `ERROR`, `WARN`, `INFO`) in **Preferences -> Guide & Logs**, plain-English `(i)` tooltips across settings, one-click **Reset Defaults**, and live repo stats in **About**.
+- **Hidden on screen share, never steals focus.** Uses Windows capture exclusion (`WDA_EXCLUDEFROMCAPTURE`) and non-activating windows (`WS_EX_NOACTIVATE`), so browsers don't fire "tab switched" alerts.
+- **Fast answers.** Groq (`openai/gpt-oss-120b` at low reasoning effort) or Gemini 2.5 Flash with thinking off, with automatic failover across Gemini, Groq, OpenRouter, OpenAI, Claude, Ollama and custom OpenAI-compatible routes. Image requests go to each route's vision model.
+- **Snap, Snip and Live Watch.** `Ctrl+Shift+S` captures the monitor under your cursor; `Ctrl+Shift+A` freezes the screen and lets you drag a region. Windows OCR reads text in milliseconds, with a vision fallback for diagrams.
+- **Live voice.** Mic and speaker audio are captured separately so speaker labels stay correct. Engines: **Deepgram Flux** (real-time turn detection), **Gemini Live**, local **Whisper** (offline, free) and Groq Whisper.
+- **Auto-answer the interviewer (optional).** When the other side finishes a question, the answer starts without a click. With Deepgram Flux it starts on an early end-of-turn guess and is dropped if they keep talking.
+- **Code sidebar and auto-type.** In the DSA and Web Dev modes, code moves to a sidebar without comments. Auto-Type types it in with a countdown and Play, Pause and End controls; Tap-to-Type (experimental) types one character per key press.
+- **Saved chats.** Every Snap, Snip, voice turn, dropped file and follow-up lands in the open chat. Switch chats with `< >`.
+- **Signed in-app updates.** Checks GitHub releases of this repository after startup and verifies every update with this project's Minisign key.
 
 ---
 
 ## Download
 
-| Platform | Installer | Status & Notes |
+| Platform | Installer | Notes |
 | :--- | :--- | :--- |
-| **Windows 10 / 11 (x64)** | [OpenCluely V2 Setup `.exe`](https://github.com/TechyCSR/OpenCluely/releases/latest) | **NSIS Installer (~6 MB):** Self-contained runtime, silent WebView2 check, preserves existing settings on upgrade, and includes signed in-app updates from `v2.0.4+`. |
-| **macOS & Linux** | Available in `v1` | V2 installers currently target Windows x64. For macOS and Linux Electron builds, check the [`v1` branch](https://github.com/TechyCSR/OpenCluely/tree/v1). |
+| **Windows 10 / 11 (x64)** | [foolsafe Setup `.exe`](https://github.com/webknob-in/foolsafe/releases/latest) | NSIS installer, per-user (no admin prompt). Installs WebView2 if missing. Needs a CPU with AVX2. |
 
-> **First-Time Windows SmartScreen Notice:** Direct unsigned GitHub builds show *"Windows protected your PC -> More info -> Run anyway"* until signed with an Authenticode cert. Every release includes `SHA256SUMS.txt` + `.sig` for verification.
+> **Windows SmartScreen:** the installer is not Authenticode-signed yet, so Windows shows *"Windows protected your PC"*. Click **More info**, then **Run anyway**. Each release lists the installer's SHA-256 so you can check it with `Get-FileHash`.
 
 ---
 
 ## Quick Flow
 
-1. **Setup Wizard:** First launch opens the Onboarding walkthrough: check screen-share invisibility, drop in an AI key (**Google Gemini**, **Groq**, **OpenRouter**, **OpenAI**, **Claude**, or local **Ollama**) and hit **Test**, then pick your default offline Whisper model.
-2. **Snap (`Ctrl+Shift+S`) or Snip (`Ctrl+Shift+A`):** Captures your problem and opens the Answer Box with streaming explanations on the left and clean code in the **Code Sidebar** on the right.
-3. **Live Voice (`Alt+R`):** Captures mic + speaker audio with live captions so you can solve spoken questions straight in the active chat.
-4. **Stay in Context (`< >`):** Follow-ups, voice turns, files, and screenshots stay grouped per chat session.
-5. **Type Cleanly:** Hit **Type** (or enable **Tap** when turned on in Settings) and steer anytime with `Play` / `Pause` / `End` or `Esc`. Typing waits while you hold `Ctrl`, `Alt` or `Win`, so no typed key becomes a shortcut.
+1. **Setup:** the first launch opens onboarding. Check that the overlay is hidden on screen share, add an AI key (Gemini, Groq, OpenRouter, OpenAI, Claude, or local Ollama) and press **Test**, then pick a voice engine.
+2. **Snap (`Ctrl+Shift+S`) or Snip (`Ctrl+Shift+A`):** the answer box opens and streams the explanation, with code in the sidebar in the coding modes.
+3. **Voice (`Alt+R`):** live captions for both sides; press **Answer** on a question, or turn on auto-answer in Settings.
+4. **Follow up:** type or speak in the answer box; everything stays in the open chat.
+5. **Type:** press **Type** and steer with Play, Pause and End (or `Esc`). Typing waits while you hold `Ctrl`, `Alt` or `Win`.
 
 ---
 
@@ -97,15 +65,15 @@ Compared to the [v1 Electron edition (`v1` branch)](https://github.com/TechyCSR/
 
 | Action | Shortcut | Description |
 | :--- | :--- | :--- |
-| **Snap Screen** | `Ctrl + Shift + S` | Capture the whole monitor under your cursor and solve |
-| **Snip Area** | `Ctrl + Shift + A` | Drag across any region on your cursor's monitor to solve |
-| **Toggle Voice** | `Alt + R` | Start / stop dual mic + speaker transcription (drains trailing speech) |
-| **Open / Focus Chat** | `Ctrl + Shift + C` | Open the Answer & Code Sidebar window and focus follow-up input |
-| **Click-Through Mode** | `Alt + A` | Let mouse clicks pass straight through the floating Toolbar & Answer Box |
-| **Show / Hide Overlay** | `Ctrl + Shift + V` | Instantly hide or restore all OpenCluely windows |
-| **Preferences** | `Ctrl + ,` | Open / close Preferences (`Models`, `Audio`, `Skills`, `Stealth`, `Logs`, `About`) |
-| **Panic Clear** | `Ctrl + Alt + Q` | Immediately hide overlay, stop audio/typing/Auto-Watch, and wipe active session state |
-| **Stop Action** | `Esc` | Abort Auto-Type / Tap-to-Type immediately or cancel an active region snip |
+| **Snap Screen** | `Ctrl + Shift + S` | Capture the monitor under your cursor and solve |
+| **Snip Area** | `Ctrl + Shift + A` | Freeze the screen and drag a region to solve |
+| **Toggle Voice** | `Alt + R` | Start or stop mic and speaker transcription |
+| **Open / Focus Chat** | `Ctrl + Shift + C` | Open the answer box and focus the follow-up input |
+| **Click-Through Mode** | `Alt + A` | Let clicks pass through the toolbar and answer box |
+| **Show / Hide Overlay** | `Ctrl + Shift + V` | Hide or restore all foolsafe windows |
+| **Preferences** | `Ctrl + ,` | Open or close Preferences |
+| **Panic Clear** | `Ctrl + Alt + Q` | Hide everything, stop audio, typing and Auto-Watch, and clear the session |
+| **Stop Action** | `Esc` | Stop Auto-Type or Tap-to-Type, or cancel a snip |
 
 ---
 
@@ -115,80 +83,75 @@ Compared to the [v1 Electron edition (`v1` branch)](https://github.com/TechyCSR/
 
 - **Node.js 22+** and **npm**
 - **Rust (`stable-x86_64-pc-windows-msvc`)** via [rustup.rs](https://rustup.rs)
-- **Visual Studio 2022 Build Tools** (`Desktop development with C++`, Windows 10/11 SDK, CMake, Ninja)
-- **LLVM (`libclang.dll`)** for `whisper-rs-sys` bindgen (`$env:LIBCLANG_PATH` set to the folder containing `libclang.dll`)
+- **Visual Studio 2022 Build Tools** (Desktop development with C++, Windows SDK, CMake, Ninja)
+- **LLVM `libclang.dll`** for `whisper-rs-sys` bindgen. Set `$env:LIBCLANG_PATH` to the folder that contains it.
 
-### Run Checks & Dev Mode
+### Checks and dev mode
 
 ```powershell
-git clone https://github.com/TechyCSR/OpenCluely.git
-cd OpenCluely
+git clone https://github.com/webknob-in/foolsafe.git
+cd foolsafe
 npm ci
 
-# Frontend typechecks & Vitest suite
 npm run check
 npm test
-npm run build
 
-# Rust formatting, strict Clippy, and unit tests (from VS Developer prompt or with LIBCLANG_PATH + Ninja set)
 cd src-tauri
 cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 cargo test --locked
 cd ..
 
-# Launch live desktop dev mode
 npm run tauri dev
 ```
 
-### Build Local Windows NSIS Setup `.exe`
+### Local installer
 
-Because release artifacts enable updater signing (`createUpdaterArtifacts: true`), pass an inline config override when building unsigned installers locally without `TAURI_SIGNING_PRIVATE_KEY`:
+Release builds also produce signed updater files, which need the private signing key. To build an installer without it:
 
 ```powershell
 npx tauri build --bundles nsis -c '{"bundle":{"createUpdaterArtifacts":false}}'
 ```
 
-*(For portable CPU compatibility matching release CI, also set `$env:GGML_NATIVE="OFF"; $env:GGML_AVX512="OFF"` before building.)*
+The installer is written to `src-tauri/target/release/bundle/nsis/foolsafe_<version>_x64-setup.exe`.
 
-Output installer lands at:
-`src-tauri/target/release/bundle/nsis/OpenCluely_<version>_x64-setup.exe`
+---
+
+## Releases and Updates
+
+The app checks `https://github.com/webknob-in/foolsafe/releases/latest/download/latest.json` and only installs files signed with the key in `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`).
+
+To publish a release:
+
+1. Add two repository secrets: `TAURI_SIGNING_PRIVATE_KEY` (the contents of the private key file) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (empty if the key has no password).
+2. Raise the version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`. The updater only offers versions higher than the installed one.
+3. Push a tag such as `v2.1.0`. The **Release Windows** workflow builds the installer, signs it, writes `latest.json`, and publishes the GitHub release.
+
+Keep the private key out of the repository. Anyone who has it and can upload releases can push an update to every user.
 
 ---
 
 ## Contributing & Security
 
-- Wanna contribute? Read [CONTRIBUTING.md](CONTRIBUTING.md) first: keep PRs focused to one bug/feature at a time and follow [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
-- Found a security issue? Check [SECURITY.md](SECURITY.md) to report it privately instead of posting in public issues.
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) first and keep each PR to one bug or feature. Follow [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+- Report security issues privately as described in [SECURITY.md](SECURITY.md).
 
 ---
 
 ## Privacy & Ethics
 
-OpenCluely collects zero analytics, sends zero background telemetry, and requires zero accounts. Audio capture, VAD, Whisper transcription, Windows OCR, chat storage (`chats.json`), and settings (`settings.json`) stay strictly on your local disk, and API keys stay encrypted by **Windows Credential Manager**.
+foolsafe collects no analytics and needs no account. Audio capture, voice detection, local Whisper, Windows OCR, chats (`chats.json`) and settings (`settings.json`) stay on your disk. Cloud engines (AI providers, Deepgram, Gemini Live, Groq Whisper) receive only what you send them, with your own keys.
 
-OpenCluely is built for learning, interview prep, and personal productivity. You are responsible for following the rules of any platform, employer, or assessment you join.
+foolsafe is meant for learning, interview practice and personal productivity. You are responsible for following the rules of any platform, employer or assessment you take part in.
 
 ---
 
 ## License
 
-Released under the [MIT License](LICENSE) | Copyright © 2025–2026 **@TechyCSR**.
-
----
+Released under the [MIT License](LICENSE).
 
 ## Acknowledgments
 
-- [Tauri v2](https://tauri.app/), [whisper.cpp](https://github.com/ggerganov/whisper.cpp) & [whisper-rs](https://codeberg.org/tazz4843/whisper-rs) for the native Rust & offline speech core
-- Google Gemini, Groq, OpenRouter, OpenAI, Anthropic, and Ollama for inference backends
-- [Vysper by varun-singhh](https://github.com/varun-singhh/Vysper) for original v1 UI and stealth inspiration
-
----
-
-<div align="center">
-
-Built & maintained by **[@TechyCSR](https://techycsr.dev)** · **[GitHub](https://github.com/TechyCSR)** · **[X (OpenCluely)](https://x.com/OpenCluely)**
-
-If **OpenCluely V2** helped you out, drop a star ⭐
-
-</div>
+- [Tauri v2](https://tauri.app/), [whisper.cpp](https://github.com/ggerganov/whisper.cpp) and [whisper-rs](https://codeberg.org/tazz4843/whisper-rs) for the native core and offline speech
+- Google Gemini, Groq, Deepgram, OpenRouter, OpenAI, Anthropic and Ollama for inference and speech backends
+- [Vysper by varun-singhh](https://github.com/varun-singhh/Vysper) for early UI and stealth inspiration

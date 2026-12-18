@@ -1653,7 +1653,7 @@ fn handle_typer_result(app: &AppHandle, err: String, fallback_text: &str) -> Res
     if err.contains("Administrator") {
         let _ = app.clipboard().write_text(fallback_text);
         return Err(
-            "Target window is running as Administrator (Windows UIPI blocks typing from standard apps). Snippet copied to clipboard: press Ctrl+V to paste, or run @OpenCluely V2 as Administrator."
+            "Target window is running as Administrator (Windows UIPI blocks typing from standard apps). Snippet copied to clipboard: press Ctrl+V to paste, or run @foolsafe V2 as Administrator."
                 .to_string(),
         );
     }
@@ -1934,7 +1934,7 @@ fn register_global_shortcuts(app: &AppHandle) {
 
 pub fn run() {
     let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| "opencluely=info".into());
+        .unwrap_or_else(|_| "foolsafe=info".into());
     tracing_subscriber::registry()
         .with(env_filter)
         .with(tracing_subscriber::fmt::layer())
@@ -1970,8 +1970,8 @@ pub fn run() {
             let local_data = app
                 .path()
                 .app_local_data_dir()
-                .unwrap_or_else(|_| std::env::temp_dir().join("OpenCluely"));
-            logger::init_log_file(local_data.join("logs").join("opencluely.log"));
+                .unwrap_or_else(|_| std::env::temp_dir().join("foolsafe"));
+            logger::init_log_file(local_data.join("logs").join("foolsafe.log"));
             let models_dir = local_data.join("models");
 
             let coordinator = WindowCoordinator::default();
@@ -2019,7 +2019,7 @@ pub fn run() {
                     whisper_idle.unload_if_idle();
                 }
             });
-            info!("@OpenCluely V2 HUD & Native Core active");
+            info!("@foolsafe V2 HUD & Native Core active");
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -2098,7 +2098,7 @@ pub fn run() {
             cancel_app_update
         ])
         .run(tauri::generate_context!())
-        .expect("error while running OpenCluely");
+        .expect("error while running foolsafe");
 }
 
 #[cfg(test)]

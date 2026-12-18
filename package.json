@@ -1,8 +1,8 @@
 {
-  "name": "opencluely",
+  "name": "foolsafe",
   "version": "2.0.8",
   "license": "MIT",
-  "author": "TechyCSR",
+  "author": "foolsafe",
   "private": true,
   "description": "Private, stealth desktop AI copilot built with Tauri v2, Rust, and Svelte 5",
   "type": "module",

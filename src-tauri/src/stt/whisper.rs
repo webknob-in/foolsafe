@@ -560,7 +560,7 @@ mod tests {
 
     #[test]
     fn unload_is_safe_and_non_blocking_when_idle_or_locked() {
-        let dir = std::env::temp_dir().join("opencluely-whisper-unload-test");
+        let dir = std::env::temp_dir().join("foolsafe-whisper-unload-test");
         let engine = WhisperEngine::new(dir.clone());
         engine.unload_if_idle();
         engine.unload();
