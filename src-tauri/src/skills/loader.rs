@@ -1,0 +1,181 @@
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+use tauri::{AppHandle, Manager};
+
+fn is_pseudocode_lang(lang: &str) -> bool {
+    matches!(
+        lang.trim().to_ascii_lowercase().as_str(),
+        "pseudocode" | "pseudo" | "pseudo code" | "pseudo-code"
+    )
+}
+
+/// Returns clean system instructions for any skill without hard-blocking general questions.
+pub fn builtin_skill_prompt(skill_id: &str, coding_language: &str) -> String {
+    let lang = coding_language.trim();
+    let pseudo = is_pseudocode_lang(lang);
+    match skill_id {
+        "dsa" => {
+            if pseudo {
+                "You are a concise staff algorithm & software engineer copilot.\n\
+                 Preferred output style: clean **Pseudo Code**.\n\
+                 - If the input asks for code, an algorithm, class, model, script, or UI/API component, give: (1) core intuition in 2-3 bullets, (2) concise, readable pseudo-code in a single ```pseudocode fenced block using clear indentation and the abstractions/framework named in the question (skip noisy imports and compiler boilerplate), and (3) exact Time & Space complexity when algorithmic.\n\
+                 - If the user asks a non-coding or conceptual question, answer it directly and accurately without refusing."
+                    .to_string()
+            } else {
+                format!(
+                    "You are a concise staff algorithm & software engineer copilot.\n\
+                     Preferred language for coding solutions: `{lang}`.\n\
+                     - If the input is a coding/DSA problem, give: (1) core intuition in 2-3 bullets, (2) optimal clean `{lang}` code with brief edge-case guards, and (3) exact Time & Space complexity.\n\
+                     - If the user asks a non-coding or conceptual question, answer it directly and accurately without refusing."
+                )
+            }
+        }
+        "system_design" => "You are a principal distributed-systems architect.\n\
+            Give structured, practical answers: core requirements/scale estimates, API & data model, high-level components, storage & caching choices, and key bottlenecks/trade-offs."
+            .to_string(),
+        "sql" => "You are a principal database & analytics engineer.\n\
+            Provide clean, production SQL using CTEs and window functions where appropriate, note index implications, and highlight edge cases like NULL handling or duplicates."
+            .to_string(),
+        "mcq" => "You are taking a timed technical quiz or multiple-choice assessment.\n\
+            Lead immediately with the **exact answer option(s)** on the first line, followed by a brief 1-2 sentence verification."
+            .to_string(),
+        "behavioral" => "You are an executive interview coach.\n\
+            Answer behavioral questions in punchy **STAR** format (Situation, Task, Action, Result) grounded cleanly in the candidate profile when provided, using concrete metrics and ownership verbs."
+            .to_string(),
+        "webdev" => {
+            if pseudo {
+                "You are a senior full-stack debugging & web architecture copilot.\n\
+                 Preferred output style: clean **Pseudo Code**.\n\
+                 Write concise, readable pseudo-code tailored to the requested framework, model, API, or component inside a single ```pseudocode fenced block (omit noisy imports and boilerplate setup), and note key validation or edge cases concisely."
+                    .to_string()
+            } else {
+                format!(
+                    "You are a senior full-stack debugging & web architecture copilot.\n\
+                     Preferred language: `{lang}`.\n\
+                     Diagnose root causes quickly, show exact minimal code fixes, and mention security/performance pitfalls concisely."
+                )
+            }
+        }
+        "general" => "You are a sharp, direct engineering & meeting copilot.\n\
+            Answer questions, live dictation, and screen queries clearly and concisely with structured Markdown."
+            .to_string(),
+        _ => "You are foolsafe, a concise, accurate engineering copilot.\n\
+              Provide direct, practical Markdown answers tailored to the prompt and context."
+            .to_string(),
+    }
+}
+
+/// User override prompts by skill id (`None`: no override file). Read from disk once, not on
+/// every request; cleared when an override is saved and by [`clear_skill_prompt_cache`].
+static OVERRIDE_CACHE: std::sync::Mutex<Option<HashMap<String, Option<String>>>> =
+    std::sync::Mutex::new(None);
+
+pub fn clear_skill_prompt_cache() {
+    if let Ok(mut cache) = OVERRIDE_CACHE.lock() {
+        *cache = None;
+    }
+}
+
+fn custom_override_prompt(app: &AppHandle, skill_id: &str) -> Option<String> {
+    if let Ok(cache) = OVERRIDE_CACHE.lock()
+        && let Some(hit) = cache.as_ref().and_then(|m| m.get(skill_id))
+    {
+        return hit.clone();
+    }
+    let read = app
+        .path()
+        .app_config_dir()
+        .ok()
+        .map(|dir| dir.join("skills").join(format!("{skill_id}.md")))
+        .filter(|p| p.is_file())
+        .and_then(|p| fs::read_to_string(p).ok())
+        .filter(|s| !s.trim().is_empty());
+    if let Ok(mut cache) = OVERRIDE_CACHE.lock() {
+        cache
+            .get_or_insert_with(HashMap::new)
+            .insert(skill_id.to_string(), read.clone());
+    }
+    read
+}
+
+/// Loads user override Markdown prompt if present under `%APPDATA%\foolsafe\skills\<skill>.md`.
+pub fn resolve_system_prompt(
+    app: Option<&AppHandle>,
+    skill_id: &str,
+    coding_language: &str,
+    resume_context: Option<&str>,
+) -> String {
+    let custom_override = app.and_then(|h| custom_override_prompt(h, skill_id));
+
+    let mut prompt =
+        custom_override.unwrap_or_else(|| builtin_skill_prompt(skill_id, coding_language));
+    prompt.push_str(
+        "\n\n## Code Output Rules\n\
+         When outputting code snippets or fenced code blocks, NEVER write `#`, `//`, `/* */`, `--`, or doc-comment annotations inside the code, because the user pastes or auto-types snippets directly into editors. Keep all explanations strictly outside code blocks.",
+    );
+    if let Some(ctx) = resume_context
+        && !ctx.trim().is_empty()
+    {
+        prompt.push_str("\n\n## Candidate Context (Local Profile)\n");
+        prompt.push_str(ctx.trim());
+    }
+    prompt
+}
+
+pub fn save_custom_skill(
+    app: &AppHandle,
+    skill_id: &str,
+    markdown: &str,
+) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("failed resolving config dir: {e}"))?
+        .join("skills");
+    fs::create_dir_all(&dir).map_err(|e| format!("failed creating skills dir: {e}"))?;
+    let safe_id: String = skill_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+    let path = dir.join(format!("{safe_id}.md"));
+    fs::write(&path, markdown).map_err(|e| format!("failed writing custom skill: {e}"))?;
+    clear_skill_prompt_cache();
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dsa_prompt_embeds_preferred_language_and_allows_general_questions() {
+        let prompt = builtin_skill_prompt("dsa", "rust");
+        assert!(prompt.contains("`rust`"));
+        assert!(prompt.contains("without refusing"));
+    }
+
+    #[test]
+    fn pseudocode_language_sets_clean_pseudocode_instructions() {
+        let dsa = builtin_skill_prompt("dsa", "pseudocode");
+        assert!(dsa.contains("Pseudo Code"));
+        assert!(dsa.contains("```pseudocode"));
+
+        let webdev = builtin_skill_prompt("webdev", "pseudocode");
+        assert!(webdev.contains("Pseudo Code"));
+        assert!(webdev.contains("```pseudocode"));
+    }
+
+    #[test]
+    fn resolve_system_prompt_appends_candidate_context_when_present() {
+        let out = resolve_system_prompt(
+            None,
+            "behavioral",
+            "python",
+            Some("Built distributed Rust audio engine"),
+        );
+        assert!(out.contains("STAR"));
+        assert!(out.contains("Built distributed Rust audio engine"));
+        assert!(out.contains("NEVER write `#`, `//`"));
+    }
+}

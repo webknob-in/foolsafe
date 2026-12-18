@@ -1,0 +1,147 @@
+<script lang="ts">
+  import { onDestroy, untrack } from 'svelte';
+  import { ChevronDown, Check } from 'lucide-svelte';
+
+  export interface DropdownOption {
+    id: string;
+    label: string;
+    shortLabel?: string;
+    description?: string;
+  }
+
+  interface Props {
+    value: string;
+    options: readonly DropdownOption[];
+    compact?: boolean;
+    align?: 'left' | 'right';
+    maxHeightClass?: string;
+    collapseSignal?: number;
+    /** 'obsidian' is the overlay pill style; 'classic' is the Settings style. */
+    variant?: 'classic' | 'obsidian';
+    onSelect: (id: string) => void;
+    onOpenChange?: (open: boolean) => void;
+  }
+
+  let {
+    value,
+    options,
+    compact = true,
+    align = 'left',
+    maxHeightClass = 'max-h-[196px]',
+    collapseSignal = 0,
+    variant = 'classic',
+    onSelect,
+    onOpenChange,
+  }: Props = $props();
+  let open = $state(false);
+  const ob = $derived(variant === 'obsidian');
+  let menuRoot = $state<HTMLDivElement | null>(null);
+
+  const selected = $derived(options.find((o) => o.id === value) ?? options[0]);
+  let lastCollapseSignal = untrack(() => collapseSignal);
+
+  $effect(() => {
+    const sig = collapseSignal;
+    if (sig !== lastCollapseSignal) {
+      lastCollapseSignal = sig;
+      if (untrack(() => open)) {
+        setOpen(false);
+      }
+    }
+  });
+
+  onDestroy(() => {
+    if (open) {
+      open = false;
+      onOpenChange?.(false);
+    }
+  });
+
+  function setOpen(next: boolean) {
+    if (open === next) return;
+    open = next;
+    onOpenChange?.(next);
+  }
+
+  function handlePick(id: string) {
+    onSelect(id);
+    setOpen(false);
+  }
+
+  function handleDocumentPointerDown(e: PointerEvent) {
+    if (!open || !menuRoot) return;
+    if (e.target instanceof Node && !menuRoot.contains(e.target)) {
+      setOpen(false);
+    }
+  }
+
+  function handleDocumentKeyDown(e: KeyboardEvent) {
+    if (open && e.key === 'Escape') {
+      e.stopPropagation();
+      e.preventDefault();
+      setOpen(false);
+    }
+  }
+</script>
+
+<svelte:document onpointerdown={handleDocumentPointerDown} onkeydown={handleDocumentKeyDown} />
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+  bind:this={menuRoot}
+  onmousedown={(e) => e.stopPropagation()}
+  class="relative inline-block text-left"
+  data-no-drag
+  data-tauri-drag-region="false"
+>
+  <button
+    type="button"
+    onclick={() => setOpen(!open)}
+    aria-haspopup="listbox"
+    aria-expanded={open}
+    class={ob
+      ? 'inline-flex h-7 items-center gap-1 rounded-ctl px-1.5 text-label-md text-on-surface transition-colors duration-[120ms] ease-state cursor-pointer hover:bg-surface-container-high ' +
+        (open ? 'bg-surface-container-high' : '')
+      : 'inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-white/10 transition-colors cursor-pointer'}
+  >
+    <span class={compact ? 'truncate max-w-[84px]' : 'truncate max-w-[200px]'}>
+      {compact ? (selected?.shortLabel ?? selected?.label) : selected?.label}
+    </span>
+    <ChevronDown class="w-3 h-3 transition-transform {ob ? 'text-on-surface-variant' : 'text-slate-400'} {open ? 'rotate-180' : ''}" />
+  </button>
+
+  {#if open}
+    <div
+      role="listbox"
+      class="absolute {align === 'right' ? 'right-0' : 'left-0'} mt-1.5 z-50 min-w-[196px] {maxHeightClass} overflow-y-auto hud-scroll p-1 {ob
+        ? 'rounded-panel border border-outline-variant bg-surface-container-low font-ui'
+        : 'rounded-xl border border-white/15 bg-[#0e1118]/95 backdrop-blur-2xl shadow-2xl'}"
+    >
+      {#each options as option (option.id)}
+        <button
+          type="button"
+          role="option"
+          aria-selected={option.id === value}
+          onclick={() => handlePick(option.id)}
+          class="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left transition-colors cursor-pointer {ob
+            ? 'rounded-ctl text-label-md ' +
+              (option.id === value
+                ? 'bg-surface-container-high text-on-surface'
+                : 'text-on-surface-variant hover:bg-surface-container hover:text-on-surface')
+            : 'rounded-lg text-[11px] ' +
+              (option.id === value ? 'bg-emerald-500/15 text-emerald-200' : 'text-slate-200 hover:bg-white/10')}"
+        >
+          <span class="flex flex-col">
+            <span class="font-medium">{option.label}</span>
+            {#if option.description}
+              <span class="{ob ? 'text-[11px] text-on-surface-variant font-normal' : 'text-[10px] text-slate-400'} leading-tight">{option.description}</span>
+            {/if}
+          </span>
+          {#if option.id === value}
+            <Check class="w-3.5 h-3.5 shrink-0 {ob ? 'text-on-surface' : 'text-emerald-400'}" />
+          {/if}
+        </button>
+      {/each}
+    </div>
+  {/if}
+</div>
