@@ -60,6 +60,23 @@ enum LiveEngine {
 }
 
 const MAX_HISTORY_MESSAGES: usize = 30;
+
+/// First-token wait for the Online Assessment and Code Repository modes. Their prompts ask the
+/// model to think through examples, constraints and requirements first, and reasoning models
+/// can stay silent that long, so the normal limit would fail over or show an error. It stays
+/// under the 120 s stream read timeout, so a provider that never answers still fails over.
+const LONG_THINK_FIRST_TOKEN_TIMEOUT_MS: u32 = 90_000;
+
+/// How long a reply may take to send its first token: the user setting (8 s by default) in
+/// every mode except Online Assessment and Code Repository, which get
+/// [`LONG_THINK_FIRST_TOKEN_TIMEOUT_MS`].
+fn first_token_timeout_for(skill_id: &str, setting_ms: u32) -> std::time::Duration {
+    let ms = match skill_id {
+        "assessment" | "code_repo" => setting_ms.max(LONG_THINK_FIRST_TOKEN_TIMEOUT_MS),
+        _ => setting_ms,
+    };
+    std::time::Duration::from_millis(u64::from(ms))
+}
 const MAX_DROPPED_TEXT_BYTES: u64 = 512 * 1024;
 const MAX_DROPPED_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 
@@ -714,7 +731,7 @@ impl PipelineRuntime {
             &settings.routes,
             &input.request_id,
             &req,
-            std::time::Duration::from_millis(u64::from(settings.first_token_timeout_ms)),
+            first_token_timeout_for(&settings.active_skill, settings.first_token_timeout_ms),
             |delta| {
                 if delta.kind == "chunk"
                     && let Some(t) = &delta.text

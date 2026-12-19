@@ -28,6 +28,22 @@ export const BUILTIN_SKILLS: readonly SkillMeta[] = [
     codeSidebar: true,
   },
   {
+    id: 'assessment',
+    name: 'Online Assessment',
+    shortLabel: 'OA',
+    description: 'Timed OAs: merges multi-snip statements and passes every example and hidden test.',
+    requiresCodeLanguage: true,
+    codeSidebar: true,
+  },
+  {
+    id: 'code_repo',
+    name: 'Code Repository',
+    shortLabel: 'Repo',
+    description: 'Bug-fix repos: checks code against README snips and finds every planted bug.',
+    requiresCodeLanguage: true,
+    codeSidebar: true,
+  },
+  {
     id: 'system_design',
     name: 'System Design',
     shortLabel: 'Sys',
